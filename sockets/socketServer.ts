@@ -4,15 +4,7 @@ import mongoose from 'mongoose';
 import Chat from '../models/Chat.js';
 import User from '../models/User.js';
 import Doctor from '../models/Doctor.js';
-
-const getAllowedOrigins = () =>
-    [
-        'http://localhost:3000',
-        'http://localhost:3001',
-        'http://localhost:3002',
-        'https://medi-ai-frontend.vercel.app',
-        process.env.FRONTEND_URL
-    ].filter(Boolean);
+import { corsOriginHandler } from '../config/cors.js';
 
 const extractToken = (socket) => {
     const authToken = socket.handshake.auth?.token;
@@ -26,7 +18,7 @@ const extractToken = (socket) => {
 export function initSocketServer(httpServer) {
     const io = new Server(httpServer, {
         cors: {
-            origin: getAllowedOrigins(),
+            origin: corsOriginHandler,
             methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
             credentials: true
         }

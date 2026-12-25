@@ -67,6 +67,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 
 ### `config/`
 - `config/cloudinary.ts`: Configures Cloudinary SDK from env credentials.
+- `config/cors.ts`: Shared Express and Socket.IO CORS origin allowlist (allows localhost/127.0.0.1 ports outside production).
 - `config/consultationPricing.ts`: Static pricing map (`chat: 100`, `voice: 200`, `video: 300`).
 - `config/database.ts`: Connects Mongoose to `MONGO_URI` and exits on failure.
 

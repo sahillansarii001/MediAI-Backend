@@ -10,6 +10,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 
 import connectDatabase from './config/database.js';
+import { corsOriginHandler } from './config/cors.js';
 import { errorHandler } from './middleware/error.middleware.js';
 import { createRateLimiter } from './middleware/rateLimiter.middleware.js';
 import { initSocketServer } from './sockets/socketServer.js';
@@ -78,21 +79,18 @@ const redactBody = (value: any) => {
 };
 
 app.use((req, _res, next) => {
-    console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
-    if (req.method !== 'GET') {
+    if (req.method === 'OPTIONS') {
+        console.log(`[${new Date().toISOString()}] OPTIONS ${req.url} (origin: ${req.headers.origin || 'none'})`);
+    } else {
+        console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+    }
+    if (req.method !== 'GET' && req.method !== 'OPTIONS') {
         console.log('Body:', JSON.stringify(redactBody(req.body), null, 2));
     }
     next();
 });
 
-const allowedCorsOrigins = [
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'https://medi-ai-frontend.vercel.app',
-    process.env.FRONTEND_URL
-].filter(Boolean);
-
-app.use(cors({ origin: allowedCorsOrigins, credentials: true }));
+app.use(cors({ origin: corsOriginHandler, credentials: true }));
 
 const apiLimiter = createRateLimiter({ prefix: 'api', max: 3000, windowMs: 15 * 60 * 1000, byEmail: false });
 app.use('/api', apiLimiter);
