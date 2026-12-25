@@ -1007,6 +1007,53 @@ export const resetPassword = async (req, res, next) => {
   }
 };
 
+// @desc    Verify password reset OTP and issue a short-lived reset token
+// @route   POST /api/auth/verify-reset-otp
+// @access  Public
+export const verifyResetOtp = async (req, res, next) => {
+  try {
+    const email = String(req.body.email || "").toLowerCase().trim();
+    const otp = String(req.body.otp || "").trim();
+
+    if (!email || !otp) {
+      return res.status(400).json({ success: false, message: "Email and OTP are required" });
+    }
+
+    let user = await User.findOne({ email });
+    if (!user) {
+      user = await Doctor.findOne({ email });
+    }
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    if (!user.otp || String(user.otp).trim() !== otp) {
+      return res.status(400).json({ success: false, message: "Invalid OTP" });
+    }
+    if (!user.otpExpire || user.otpExpire < new Date()) {
+      return res.status(400).json({ success: false, message: "OTP has expired. Please request a new one." });
+    }
+
+    const resetToken = crypto.randomBytes(20).toString("hex");
+    user.otp = undefined;
+    user.otpExpire = undefined;
+    user.resetPasswordToken = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+    user.resetPasswordExpire = new Date(Date.now() + 10 * 60 * 1000);
+    await user.save({ validateBeforeSave: false });
+
+    res.status(200).json({
+      success: true,
+      message: "OTP verified successfully",
+      token: resetToken,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Reset Password using OTP
 // @route   POST /api/auth/reset-password-otp
 // @access  Public

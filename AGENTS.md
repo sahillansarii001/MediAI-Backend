@@ -74,7 +74,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `controllers/admin.controller.ts`: Hospital admin stats, users, doctors, appointments, reports, emergencies, transactions, and audit logs.
 - `controllers/ambulance.controller.ts`: Ambulance CRUD for admins and super admins.
 - `controllers/appointment.controller.ts`: Appointment creation, availability/break checks, listing, rescheduling, approval, cancellation, deletion, and doctor patient views.
-- `controllers/auth.controller.ts`: Registration (patient/doctor/hospital), OTP verify/resend, login, token refresh, `getMe`, password reset/change, profile/avatar/emergency profile, doctor re-verification.
+- `controllers/auth.controller.ts`: Registration (patient/doctor/hospital), OTP verify/resend, login, token refresh, `getMe`, password reset/change (including `verifyResetOtp`), profile/avatar/emergency profile, doctor re-verification.
 - `controllers/chat.controller.ts`: Consultation chat creation/requests, doctor acceptance, messaging, seen flags, follow-ups, delete, and end-consultation draft report.
 - `controllers/doctor.controller.ts`: Public approved doctor list, specialization normalization, doctor lookup, doctor transactions, and doctor dashboard stats.
 - `controllers/emergency.controller.ts`: Guest and patient SOS creation, nearest-doctor lookup, listing, and status updates.
