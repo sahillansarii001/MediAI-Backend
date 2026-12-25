@@ -11,7 +11,7 @@ Express 5 API server handling authentication, doctor verification, appointments,
 - Tesseract.js and Sharp for prescription OCR preprocessing
 - `@vladmandic/face-api`, `@tensorflow/tfjs`, and `canvas` for 128-d face embeddings
 - Cloudinary for avatars, documents, and symptom images
-- JWT (`jsonwebtoken`) and `bcryptjs` for auth; Nodemailer with Google OAuth2 for email (logs to console when OAuth env vars are unset)
+- JWT (`jsonwebtoken`) and `bcryptjs` for auth; Resend (`resend`) for email and OTP delivery (logs mock output in dev/test or skips in production when `RESEND_API_KEY` is unset)
 
 ## Structure
 
@@ -38,7 +38,7 @@ MediAi_Backend/
 ```bash
 npm install
 cp .env.example .env
-# Fill in MONGO_URI, JWT_SECRET, and AI/Cloudinary/OAuth values as needed
+# Fill in MONGO_URI, JWT_SECRET, and AI/Cloudinary/Resend values as needed
 npm run dev
 ```
 

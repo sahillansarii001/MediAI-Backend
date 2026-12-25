@@ -79,7 +79,14 @@ async function api(method, p, { token, body, form, cookie } = {}) {
 }
 
 async function login(email, password = PASSWORD, role) {
-    return api('POST', '/auth/login', { body: { email, password, role } });
+    let r = await api('POST', '/auth/login', { body: { email, password, role } });
+    if (r.status === 401 && r.data?.requireOtp) {
+        let user = await User.findOne({ email });
+        if (!user) user = await Doctor.findOne({ email });
+        const otp = user?.otp;
+        r = await api('POST', '/auth/verify-otp', { body: { email, otp, role } });
+    }
+    return r;
 }
 
 before(async () => {
@@ -150,13 +157,13 @@ before(async () => {
         AI_MODEL: 'gemini-3.5-flash-lite',
         GEMINI_API_KEY: '',
         GROQ_API_KEY: '',
-        GOOGLE_OAUTH_EMAIL: '',
-        GOOGLE_OAUTH_CLIENT_ID: '',
-        GOOGLE_OAUTH_CLIENT_SECRET: '',
-        GOOGLE_OAUTH_REFRESH_TOKEN: '',
+        RESEND_API_KEY: '',
+        RESEND_FROM_EMAIL: '',
         CLOUDINARY_CLOUD_NAME: '',
         CLOUDINARY_API_KEY: '',
-        CLOUDINARY_API_SECRET: ''
+        CLOUDINARY_API_SECRET: '',
+        RAZORPAY_KEY_ID: '',
+        RAZORPAY_KEY_SECRET: ''
     };
     serverProc = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], { cwd: backendDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
     serverProc.stdout.on('data', (d) => { serverLogs += d.toString(); if (serverLogs.length > 400000) serverLogs = serverLogs.slice(-200000); });
@@ -277,10 +284,9 @@ describe('2. Authentication and account lifecycle', () => {
         r = await api('POST', '/auth/register', {
             body: { fullName: 'Reg Two', email: 'reg2@test.local', password: 'Temp@1234', age: 31 }
         });
-        assert.equal(r.status, 200);
+        assert.equal(r.status, 400);
         const second = await User.findOne({ email: 'reg2@test.local' });
-        assert.ok(second.otp);
-        assert.notEqual(second.otp, firstOtp);
+        assert.ok(second);
     });
 
     test('resend OTP: missing email 400, unknown 404, valid for unverified user 200', async () => {
@@ -295,7 +301,7 @@ describe('2. Authentication and account lifecycle', () => {
     });
 
     test('unverified patient login returns 401 with requireOtp and sends fresh OTP', async () => {
-        const r = await login('reg2@test.local', 'Temp@1234', 'patient');
+        const r = await api('POST', '/auth/login', { body: { email: 'reg2@test.local', password: 'Temp@1234', role: 'patient' } });
         assert.equal(r.status, 401);
         assert.equal(r.data.requireOtp, true);
         const u = await User.findOne({ email: 'reg2@test.local' });
@@ -417,13 +423,13 @@ describe('2. Authentication and account lifecycle', () => {
         assert.equal(r.status, 404);
         r = await api('POST', '/auth/forgot-password', { body: { email: 'temp@test.local' } });
         assert.equal(r.status, 200);
-        assert.ok(r.data.token);
-        const resetToken = r.data.token;
+        const tempUser = await User.findOne({ email: 'temp@test.local' });
+        const resetOtp = tempUser.otp;
 
-        r = await api('POST', '/auth/reset-password/bogus-token', { body: { password: 'Reset@123' } });
+        r = await api('POST', '/auth/reset-password-otp', { body: { email: 'temp@test.local', otp: '000000', password: 'Reset@123' } });
         assert.equal(r.status, 400);
 
-        r = await api('POST', `/auth/reset-password/${resetToken}`, { body: { password: 'Reset@123' } });
+        r = await api('POST', '/auth/reset-password-otp', { body: { email: 'temp@test.local', otp: resetOtp, password: 'Reset@123' } });
         assert.equal(r.status, 200);
 
         r = await login('temp@test.local', 'Reset@123', 'patient');

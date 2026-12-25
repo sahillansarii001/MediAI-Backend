@@ -17,7 +17,7 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - Face recognition: `@vladmandic/face-api`, `@tensorflow/tfjs`, `canvas`
 - Media storage: Cloudinary, Multer (`uploads/` temp buffer)
 - Auth and crypto: `jsonwebtoken`, `bcryptjs`, Node `crypto` (AES-256-CBC)
-- Email: Nodemailer with Google OAuth2 via `googleapis` (logs to console when OAuth env vars are absent)
+- Email: Resend (`resend` SDK; logs mock output in dev/test or skips in production when `RESEND_API_KEY` is absent)
 - Testing: Node built-in `node --test`, `socket.io-client`
 - Dev runner: `nodemon`
 
@@ -176,7 +176,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `utils/encryption.ts`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
 - `utils/generateToken.ts`: Signs 15m access JWTs and 30d refresh JWTs.
 - `utils/otp.ts`: Generates 6-digit OTP strings and 10-minute expiry timestamps.
-- `utils/sendEmail.ts`: Sends email via Gmail OAuth2 or logs mock output when OAuth env is unset.
+- `utils/sendEmail.ts`: Sends email and OTPs via Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `EMAIL_FROM_NAME`) or logs mock output / skips in production when unset.
 
 ## 6. Which features are used?
 

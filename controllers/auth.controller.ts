@@ -115,7 +115,7 @@ export const registerPatient = async (req, res, next) => {
     let userExists = await User.findOne({ email });
     const doctorExists = await Doctor.findOne({ email });
 
-    if (doctorExists) {
+    if (doctorExists || userExists) {
       return res
         .status(400)
         .json({ success: false, message: "Email already registered" });
@@ -544,13 +544,6 @@ export const verifyOtp = async (req, res, next) => {
         .json({ success: false, message: "Account is suspended" });
     }
 
-    // Verified users must log in with their password. Never issue tokens here.
-    if (user.isVerified) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Email already verified. Please log in." });
-    }
-
     if (!user.otp || String(user.otp).trim() !== String(otp).trim()) {
       return res.status(400).json({ success: false, message: "Invalid OTP" });
     }
@@ -563,8 +556,10 @@ export const verifyOtp = async (req, res, next) => {
         });
     }
 
-    // Mark as verified and clear OTP fields
-    user.isVerified = true;
+    // Mark as verified (if not already) and clear OTP fields
+    if (!user.isVerified) {
+      user.isVerified = true;
+    }
     user.otp = undefined;
     user.otpExpire = undefined;
     // For doctors, ensure account status is active after verification
@@ -878,8 +873,29 @@ export const login = async (req, res, next) => {
       });
     }
 
-    console.log(`[Login] Success: ${user.email} logged in as ${user.role}`);
-    await sendTokenResponse(user, 200, res, isDoctor);
+    // Send OTP for login confirmation
+    const otp = generateOTP();
+    user.otp = otp;
+    user.otpExpire = new Date(Date.now() + 10 * 60 * 1000);
+    await user.save({ validateBeforeSave: false });
+
+    try {
+      await sendEmail({
+        email: user.email,
+        subject: 'MediAI - Login Verification Code',
+        message: `Hello,\n\nYour login verification code is: ${otp}\n\nThis code will expire in 10 minutes.\n\nBest regards,\nThe MediAI Team`,
+        html: getOtpTemplate(otp),
+      });
+    } catch (error) {
+      console.error('Email sending failed during login', error);
+    }
+
+    console.log(`[Login] OTP sent to ${user.email}`);
+    return res.status(401).json({
+      success: false,
+      message: 'An OTP has been sent to your email. Please verify to log in.',
+      requireOtp: true,
+    });
   } catch (error) {
     console.error("[Login] Error:", error);
     next(error);
@@ -912,46 +928,27 @@ export const forgotPassword = async (req, res, next) => {
         .json({ success: false, message: "There is no user with that email" });
     }
 
-    // Get reset token
-    const resetToken = crypto.randomBytes(20).toString("hex");
-
-    // Hash token and set to resetPasswordToken field
-    user.resetPasswordToken = crypto
-      .createHash("sha256")
-      .update(resetToken)
-      .digest("hex");
-
-    // Set expire
-    user.resetPasswordExpire = Date.now() + 10 * 60 * 1000; // 10 mins
-
+    // Generate OTP for password reset
+    const otp = generateOTP();
+    user.otp = otp;
+    user.otpExpire = new Date(Date.now() + 10 * 60 * 1000);
     await user.save({ validateBeforeSave: false });
 
-    const isProduction = process.env.NODE_ENV === "production";
-    if (!isProduction) {
-      console.log(`[FORGOT PASSWORD] Token for ${email}: ${resetToken}`);
-    }
-
-    const resetUrl = `${process.env.FRONTEND_URL || "http://localhost:3000"}/auth/reset-password?token=${resetToken}`;
     try {
       await sendEmail({
         email,
-        subject: "MediAI - Password Reset Request",
-        message: `Hello,\n\nWe received a request to reset your password. Use this link within 10 minutes: ${resetUrl}\n\nIf you did not request this, ignore this email.\n\nBest regards,\nThe MediAI Team`,
+        subject: "MediAI - Password Reset OTP",
+        message: `Hello,\n\nYour password reset OTP is: ${otp}\n\nThis code will expire in 10 minutes.\n\nBest regards,\nThe MediAI Team`,
+        html: getOtpTemplate(otp),
       });
     } catch (emailError) {
       console.error("Password reset email failed:", emailError);
     }
 
-    const response: Record<string, any> = {
+    res.status(200).json({
       success: true,
-      message: isProduction
-        ? "If the email exists, a password reset link has been sent."
-        : "Password reset token generated (development mode only).",
-    };
-    if (!isProduction) {
-      response.token = resetToken;
-    }
-    res.status(200).json(response);
+      message: "OTP sent to your email for password reset.",
+    });
   } catch (error) {
     next(error);
   }
@@ -1005,6 +1002,56 @@ export const resetPassword = async (req, res, next) => {
     res
       .status(200)
       .json({ success: true, message: "Password reset successful" });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Reset Password using OTP
+// @route   POST /api/auth/reset-password-otp
+// @access  Public
+export const resetPasswordWithOtp = async (req, res, next) => {
+  try {
+    const email = String(req.body.email || "").toLowerCase().trim();
+    const otp = String(req.body.otp || "").trim();
+    const password = req.body.password;
+
+    if (!email || !otp || !password) {
+      return res.status(400).json({ success: false, message: "Email, OTP, and password are required" });
+    }
+    if (typeof password !== "string" || password.length < 6) {
+      return res.status(400).json({ success: false, message: "Password must be at least 6 characters" });
+    }
+
+    let user = await User.findOne({ email });
+    let isDoctor = false;
+    if (!user) {
+      user = await Doctor.findOne({ email });
+      isDoctor = true;
+    }
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    if (!user.otp || String(user.otp).trim() !== otp) {
+      return res.status(400).json({ success: false, message: "Invalid OTP" });
+    }
+    if (user.otpExpire < new Date()) {
+      return res.status(400).json({ success: false, message: "OTP has expired. Please request a new one." });
+    }
+
+    user.password = password;
+    user.otp = undefined;
+    user.otpExpire = undefined;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+    user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.set("refreshTokenHash", undefined);
+    await user.save();
+    clearRefreshCookie(res);
+
+    res.status(200).json({ success: true, message: "Password reset successful" });
   } catch (error) {
     next(error);
   }

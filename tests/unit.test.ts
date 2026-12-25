@@ -5,10 +5,8 @@ import assert from 'node:assert/strict';
 process.env.JWT_SECRET = 'unit_test_secret';
 process.env.ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 // Empty strings stay in process.env so dotenv does not load real values from .env
-process.env.GOOGLE_OAUTH_EMAIL = '';
-process.env.GOOGLE_OAUTH_CLIENT_ID = '';
-process.env.GOOGLE_OAUTH_CLIENT_SECRET = '';
-process.env.GOOGLE_OAUTH_REFRESH_TOKEN = '';
+process.env.RESEND_API_KEY = '';
+process.env.RESEND_FROM_EMAIL = '';
 process.env.CLOUDINARY_CLOUD_NAME = '';
 process.env.CLOUDINARY_API_KEY = '';
 process.env.CLOUDINARY_API_SECRET = '';
@@ -167,7 +165,7 @@ describe('faceRecognition.cosineSimilarity', () => {
 });
 
 describe('sendEmail mock mode', () => {
-    test('resolves without throwing when OAuth env is missing', async () => {
+    test('resolves without throwing when Resend API key is missing', async () => {
         const sendEmail = (await import('../utils/sendEmail.js')).default;
         await assert.doesNotReject(sendEmail({ email: 'x@test.local', subject: 's', message: 'm' }));
     });

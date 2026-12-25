@@ -4,8 +4,18 @@ import Transaction from '../models/Transaction.js';
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
 import Chat from '../models/Chat.js';
+import crypto from 'crypto';
+import Razorpay from 'razorpay';
 
 import CONSULTATION_PRICING from '../config/consultationPricing.js';
+
+const getRazorpay = () => {
+    if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) return null;
+    return new Razorpay({
+        key_id: process.env.RAZORPAY_KEY_ID,
+        key_secret: process.env.RAZORPAY_KEY_SECRET
+    });
+};
 
 // @desc    Simulate creating a checkout session
 // @route   POST /api/payment/checkout
@@ -46,10 +56,24 @@ export const createCheckoutSession = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'Invalid payment type' });
         }
 
-        // Return a simulated checkout URL
-        const checkoutUrl = `/payment/checkout?type=${type}&id=${item._id}&amount=${amount}&name=${encodeURIComponent(itemName)}`;
-        
-        res.status(200).json({ success: true, data: { url: checkoutUrl } });
+        let razorpayOrderId = null;
+        if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+            // Create a Razorpay order for this payment
+            const order = await getRazorpay()!.orders.create({
+                amount: Math.round(amount * 100),
+                currency: 'INR',
+                receipt: String(item._id).slice(0, 40),
+                notes: { type, itemId: String(item._id) }
+            });
+            razorpayOrderId = order.id;
+        }
+
+        // Return a checkout URL with the Razorpay order id (if configured)
+        const checkoutUrl = razorpayOrderId
+            ? `/payment/checkout?type=${type}&id=${item._id}&amount=${amount}&name=${encodeURIComponent(itemName)}&razorpayOrderId=${razorpayOrderId}`
+            : `/payment/checkout?type=${type}&id=${item._id}&amount=${amount}&name=${encodeURIComponent(itemName)}`;
+
+        res.status(200).json({ success: true, data: { url: checkoutUrl, razorpayOrderId, amount, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID } });
     } catch (error) {
         next(error);
     }
@@ -194,9 +218,30 @@ export const simulateWebhook = async (req, res, next) => {
     }
 };
 
+export const verifyPayment = async (req, res, next) => {
+    try {
+        const { razorpay_order_id, razorpay_payment_id, razorpay_signature, itemId, type } = req.body;
+
+        const expectedSignature = crypto
+            .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
+            .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+            .digest('hex');
+
+        if (expectedSignature !== razorpay_signature) {
+            return res.status(400).json({ success: false, message: 'Payment verification failed' });
+        }
+
+        // Reuse the existing payment completion logic
+        req.body = { itemId, type };
+        return simulateWebhook(req, res, next);
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const payForConsultation = async (req, res, next) => {
     try {
-        const { type, doctorId, chatId, features } = req.body;
+        const { type, doctorId, chatId, features, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
         
         let amount = 0;
         let finalFeatures = [];
@@ -223,6 +268,34 @@ export const payForConsultation = async (req, res, next) => {
                 if (!isAdmin && String(chat.patient) !== String(req.user._id)) {
                     return res.status(403).json({ success: false, message: 'Not authorized to pay for this chat' });
                 }
+            }
+        }
+
+        const razorpayConfigured = !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
+        const hasRazorpayResponse = razorpay_order_id && razorpay_payment_id && razorpay_signature;
+        if (razorpayConfigured && !hasRazorpayResponse) {
+            const order = await getRazorpay()!.orders.create({
+                amount: Math.round(amount * 100),
+                currency: 'INR',
+                receipt: String(chatId || req.user._id).slice(0, 40),
+                notes: { type: 'consultation', chatId: String(chatId || '') }
+            });
+            return res.status(200).json({ success: true, requiresPayment: true, data: { razorpayOrderId: order.id, amount, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID, chatId } });
+        }
+
+        if (razorpayConfigured && hasRazorpayResponse) {
+            const expectedSignature = crypto
+                .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
+                .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+                .digest('hex');
+            if (expectedSignature !== razorpay_signature) {
+                return res.status(400).json({ success: false, message: 'Payment verification failed' });
+            }
+        }
+
+        if (chatId) {
+            chat = chat || await Chat.findById(chatId);
+            if (chat) {
                 chat.paymentStatus = 'paid';
                 chat.status = 'active';
                 chat.amount = amount;

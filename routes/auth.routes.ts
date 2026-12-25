@@ -1,5 +1,5 @@
 import express from 'express';
-import { registerPatient, registerDoctor, registerHospital, login, logout, getMe, forgotPassword, resetPassword, changePassword, reverifyDoctor, updateProfile, updateAvatar, verifyOtp, resendOtp, updateEmergencyProfile, refreshAccessToken } from '../controllers/auth.controller.js';
+import { registerPatient, registerDoctor, registerHospital, login, logout, getMe, forgotPassword, resetPassword, resetPasswordWithOtp, changePassword, reverifyDoctor, updateProfile, updateAvatar, verifyOtp, resendOtp, updateEmergencyProfile, refreshAccessToken } from '../controllers/auth.controller.js';
 import upload, { validateUploadedFiles } from '../middleware/upload.middleware.js';
 import { protect } from '../middleware/auth.middleware.js';
 import { createRateLimiter } from '../middleware/rateLimiter.middleware.js';
@@ -50,6 +50,7 @@ router.get('/me', protect, getMe);
 // Password Management
 router.post('/forgot-password', forgotLimiter, validateBody(forgotPasswordSchema), forgotPassword);
 router.post('/reset-password/:token', resetLimiter, validateBody(resetPasswordSchema), resetPassword);
+router.post('/reset-password-otp', resetLimiter, resetPasswordWithOtp);
 router.put('/change-password', protect, validateBody(changePasswordSchema), changePassword);
 router.patch('/profile', protect, updateProfile);
 router.patch('/avatar', protect, upload.single('avatar'), validateUploadedFiles, updateAvatar);
