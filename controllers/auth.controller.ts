@@ -873,29 +873,7 @@ export const login = async (req, res, next) => {
       });
     }
 
-    // Send OTP for login confirmation
-    const otp = generateOTP();
-    user.otp = otp;
-    user.otpExpire = new Date(Date.now() + 10 * 60 * 1000);
-    await user.save({ validateBeforeSave: false });
-
-    try {
-      await sendEmail({
-        email: user.email,
-        subject: 'MediAI - Login Verification Code',
-        message: `Hello,\n\nYour login verification code is: ${otp}\n\nThis code will expire in 10 minutes.\n\nBest regards,\nThe MediAI Team`,
-        html: getOtpTemplate(otp),
-      });
-    } catch (error) {
-      console.error('Email sending failed during login', error);
-    }
-
-    console.log(`[Login] OTP sent to ${user.email}`);
-    return res.status(401).json({
-      success: false,
-      message: 'An OTP has been sent to your email. Please verify to log in.',
-      requireOtp: true,
-    });
+    await sendTokenResponse(user, 200, res, isDoctor);
   } catch (error) {
     console.error("[Login] Error:", error);
     next(error);
