@@ -58,7 +58,7 @@ export const getApprovedDoctors = async (req, res, next) => {
         res.status(200).json({ success: true, data: doctorsWithStatus });
     } catch (error) {
         console.error('getApprovedDoctors error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -82,7 +82,7 @@ export const getDoctor = async (req, res, next) => {
         res.status(200).json({ success: true, data: docObj });
     } catch (error) {
         console.error('getDoctor error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -159,7 +159,7 @@ export const getDoctorDashboardStats = async (req, res) => {
         });
     } catch (error) {
         console.error('getDoctorDashboardStats error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 

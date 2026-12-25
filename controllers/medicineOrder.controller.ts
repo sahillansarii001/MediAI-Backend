@@ -12,11 +12,18 @@ export const createOrder = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'No items in order' });
         }
 
+        for (const item of items) {
+            if (!Number.isInteger(Number(item.quantity)) || Number(item.quantity) <= 0) {
+                return res.status(400).json({ success: false, message: 'Quantity must be a positive whole number' });
+            }
+        }
+
         let totalAmount = 0;
         const processedItems = [];
 
         // Verify stock and calculate total amount
         for (const item of items) {
+            item.quantity = Number(item.quantity);
             if (item.medicineId) {
                 const stock = await MedicineStock.findById(item.medicineId);
                 if (!stock) {
@@ -45,31 +52,46 @@ export const createOrder = async (req, res, next) => {
             }
         }
 
-        // Deduct stock
+        // Deduct stock atomically. If any item lacks stock, roll back all previous deductions.
         const io = req.app.get('io');
-        for (const pItem of processedItems) {
-            if (pItem.medicineId) {
-                const updatedStock = await MedicineStock.findByIdAndUpdate(
-                    pItem.medicineId,
-                    { $inc: { quantity: -pItem.quantity } },
-                    { new: true }
-                );
-                if (io) {
-                    io.to('admin_room').emit('medicine_updated', updatedStock);
-                    io.emit('medicineStockUpdated');
+        const deducted: Array<{ medicineId: any; quantity: number }> = [];
+        try {
+            for (const pItem of processedItems) {
+                if (pItem.medicineId) {
+                    const updatedStock = await MedicineStock.findOneAndUpdate(
+                        { _id: pItem.medicineId, quantity: { $gte: pItem.quantity } },
+                        { $inc: { quantity: -pItem.quantity } },
+                        { new: true }
+                    );
+                    if (!updatedStock) {
+                        for (const d of deducted) {
+                            await MedicineStock.updateOne({ _id: d.medicineId }, { $inc: { quantity: d.quantity } });
+                        }
+                        return res.status(400).json({ success: false, message: `Insufficient stock for ${pItem.medicineName}.` });
+                    }
+                    deducted.push({ medicineId: pItem.medicineId, quantity: pItem.quantity });
+                    if (io) {
+                        io.to('admin_room').emit('medicine_updated', updatedStock);
+                        io.emit('medicineStockUpdated');
+                    }
                 }
             }
+
+            const order = await MedicineOrder.create({
+                patient: req.user._id,
+                items: processedItems,
+                deliveryAddress,
+                prescriptionUrl,
+                totalAmount
+            });
+
+            res.status(201).json({ success: true, data: order });
+        } catch (error) {
+            for (const d of deducted) {
+                await MedicineStock.updateOne({ _id: d.medicineId }, { $inc: { quantity: d.quantity } });
+            }
+            throw error;
         }
-
-        const order = await MedicineOrder.create({
-            patient: req.user._id,
-            items: processedItems,
-            deliveryAddress,
-            prescriptionUrl,
-            totalAmount
-        });
-
-        res.status(201).json({ success: true, data: order });
     } catch (error) {
         next(error);
     }

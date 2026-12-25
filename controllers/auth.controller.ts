@@ -5,7 +5,13 @@ import { computeDoctorStatus } from "../utils/doctorStatus.js";
 import {
   generateAccessToken,
   generateRefreshToken,
+  hashToken,
 } from "../utils/generateToken.js";
+import {
+  REFRESH_COOKIE,
+  setRefreshCookie,
+  clearRefreshCookie,
+} from "../utils/authCookies.js";
 import crypto from "crypto";
 import sendEmail from "../utils/sendEmail.js";
 import { generateOTP } from "../utils/otp.js";
@@ -51,20 +57,25 @@ const getOtpTemplate = (otp) => `
 </div>
 `;
 
-// Helper to send token response
-const sendTokenResponse = (user, statusCode, res, isDoctor = false) => {
-  const token = generateAccessToken(user._id, user.role);
-  const refreshToken = generateRefreshToken(user._id, user.role);
+// Helper to issue an access token and store the refresh token in an httpOnly cookie
+const sendTokenResponse = async (user, statusCode, res, isDoctor = false) => {
+  const role = isDoctor ? "doctor" : user.role;
+  const tokenVersion = user.tokenVersion || 0;
+  const token = generateAccessToken(user._id, role, tokenVersion);
+  const refreshToken = generateRefreshToken(user._id, role, tokenVersion);
+
+  user.refreshTokenHash = hashToken(refreshToken);
+  await user.save({ validateBeforeSave: false });
+  setRefreshCookie(res, refreshToken);
 
   const responseData: Record<string, any> = {
     success: true,
     _id: user._id,
     fullName: user.fullName,
     email: user.email,
-    role: user.role,
+    role,
     mustChangePassword: user.mustChangePassword || false,
     token,
-    refreshToken,
   };
 
   if (isDoctor) {
@@ -577,7 +588,7 @@ export const verifyOtp = async (req, res, next) => {
       );
       await Promise.all(notifPromises);
     }
-    sendTokenResponse(user, 200, res, isDoctor);
+    await sendTokenResponse(user, 200, res, isDoctor);
   } catch (error) {
     next(error);
   }
@@ -740,7 +751,7 @@ export const login = async (req, res, next) => {
     }
 
     const loginKey = email;
-    if (isLoginLocked(loginKey)) {
+    if (await isLoginLocked(loginKey)) {
       return res.status(429).json({
         success: false,
         message: "Too many failed login attempts. Please try again in 15 minutes.",
@@ -798,7 +809,7 @@ export const login = async (req, res, next) => {
 
     if (!user) {
       console.log("[Login] User not found or role mismatch");
-      recordLoginFailure(loginKey);
+      await recordLoginFailure(loginKey);
       return res
         .status(401)
         .json({ success: false, message: "Invalid credentials" });
@@ -808,12 +819,12 @@ export const login = async (req, res, next) => {
     const isMatch = await user.matchPassword(password);
     if (!isMatch) {
       console.log("[Login] Password mismatch");
-      recordLoginFailure(loginKey);
+      await recordLoginFailure(loginKey);
       return res
         .status(401)
         .json({ success: false, message: "Invalid credentials" });
     }
-    clearLoginFailures(loginKey);
+    await clearLoginFailures(loginKey);
 
     // Removed admin access code check to allow simple credential login
 
@@ -868,7 +879,7 @@ export const login = async (req, res, next) => {
     }
 
     console.log(`[Login] Success: ${user.email} logged in as ${user.role}`);
-    sendTokenResponse(user, 200, res, isDoctor);
+    await sendTokenResponse(user, 200, res, isDoctor);
   } catch (error) {
     console.error("[Login] Error:", error);
     next(error);
@@ -981,12 +992,15 @@ export const resetPassword = async (req, res, next) => {
         .json({ success: false, message: "Invalid or expired token" });
     }
 
-    // Set new password
+    // Set new password and revoke all existing sessions
     user.password = req.body.password;
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
     user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.set("refreshTokenHash", undefined);
     await user.save();
+    clearRefreshCookie(res);
 
     res
       .status(200)
@@ -1036,7 +1050,10 @@ export const changePassword = async (req, res, next) => {
 
     user.password = newPassword;
     user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.set("refreshTokenHash", undefined);
     await user.save();
+    clearRefreshCookie(res);
 
     res
       .status(200)
@@ -1335,12 +1352,12 @@ export const updateEmergencyProfile = async (req, res, next) => {
   }
 };
 
-// @desc    Refresh Access Token
+// @desc    Refresh Access Token (refresh token comes from an httpOnly cookie)
 // @route   POST /api/auth/refresh
 // @access  Public
 export const refreshAccessToken = async (req, res, next) => {
   try {
-    const { refreshToken } = req.body;
+    const refreshToken = req.cookies?.[REFRESH_COOKIE];
 
     if (!refreshToken) {
       return res
@@ -1348,38 +1365,36 @@ export const refreshAccessToken = async (req, res, next) => {
         .json({ success: false, message: "Refresh token is required" });
     }
 
-    // Verify the refresh token
     let decoded;
     try {
       const jwt = await import("jsonwebtoken");
       decoded = jwt.default.verify(refreshToken, process.env.JWT_SECRET);
     } catch (err) {
+      clearRefreshCookie(res);
       return res
         .status(401)
         .json({ success: false, message: "Invalid or expired refresh token" });
     }
 
     if (!decoded.isRefreshToken) {
+      clearRefreshCookie(res);
       return res
         .status(401)
         .json({ success: false, message: "Invalid token type" });
     }
 
-    // Make sure user still exists and account is active
-    let user;
-    if (decoded.role === "doctor") {
-      user = await Doctor.findById(decoded.id);
-    } else {
-      user = await User.findById(decoded.id);
-    }
+    const isDoctor = decoded.role === "doctor";
+    const user = isDoctor
+      ? await Doctor.findById(decoded.id).select("+refreshTokenHash")
+      : await User.findById(decoded.id).select("+refreshTokenHash");
 
     if (!user) {
+      clearRefreshCookie(res);
       return res
         .status(401)
         .json({ success: false, message: "User not found" });
     }
 
-    const isDoctor = decoded.role === "doctor";
     const accountStatus = isDoctor
       ? user.accountStatus
       : user.isActive
@@ -1392,17 +1407,63 @@ export const refreshAccessToken = async (req, res, next) => {
         .json({ success: false, message: "Account is suspended" });
     }
 
-    // Generate new tokens
-    const { generateAccessToken, generateRefreshToken } =
-      await import("../utils/generateToken.js");
-    const newToken = generateAccessToken(user._id, user.role);
-    const newRefreshToken = generateRefreshToken(user._id, user.role);
+    if ((decoded.tv ?? 0) !== (user.tokenVersion ?? 0)) {
+      clearRefreshCookie(res);
+      return res
+        .status(401)
+        .json({ success: false, message: "Session is no longer valid" });
+    }
+
+    if (!user.refreshTokenHash || user.refreshTokenHash !== hashToken(refreshToken)) {
+      clearRefreshCookie(res);
+      return res
+        .status(401)
+        .json({ success: false, message: "Refresh token is no longer valid" });
+    }
+
+    // Rotate the refresh token. The old cookie is no longer accepted after this call.
+    const role = isDoctor ? "doctor" : user.role;
+    const tokenVersion = user.tokenVersion || 0;
+    const newToken = generateAccessToken(user._id, role, tokenVersion);
+    const newRefreshToken = generateRefreshToken(user._id, role, tokenVersion);
+    user.refreshTokenHash = hashToken(newRefreshToken);
+    await user.save({ validateBeforeSave: false });
+    setRefreshCookie(res, newRefreshToken);
 
     res.status(200).json({
       success: true,
       token: newToken,
-      refreshToken: newRefreshToken,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Logout and revoke all sessions for this account
+// @route   POST /api/auth/logout
+// @access  Public (uses the refresh cookie)
+export const logout = async (req, res, next) => {
+  try {
+    const refreshToken = req.cookies?.[REFRESH_COOKIE];
+    if (refreshToken) {
+      try {
+        const jwt = await import("jsonwebtoken");
+        const decoded: any = jwt.default.verify(refreshToken, process.env.JWT_SECRET);
+        const isDoctor = decoded.role === "doctor";
+        const user = isDoctor
+          ? await Doctor.findById(decoded.id).select("+refreshTokenHash")
+          : await User.findById(decoded.id).select("+refreshTokenHash");
+        if (user && decoded.isRefreshToken) {
+          user.tokenVersion = (user.tokenVersion || 0) + 1;
+          user.set("refreshTokenHash", undefined);
+          await user.save({ validateBeforeSave: false });
+        }
+      } catch (_) {
+        // Invalid or expired cookie: just clear it below.
+      }
+    }
+    clearRefreshCookie(res);
+    res.status(200).json({ success: true, message: "Logged out successfully" });
   } catch (error) {
     next(error);
   }

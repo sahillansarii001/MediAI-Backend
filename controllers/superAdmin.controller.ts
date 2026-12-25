@@ -90,7 +90,7 @@ export const getDashboardStats = async (req, res) => {
         });
     } catch (error) {
         console.error('SuperAdmin getDashboardStats error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -107,7 +107,7 @@ export const getAllAdmins = async (req, res) => {
         res.status(200).json({ success: true, data: admins });
     } catch (error) {
         console.error('getAllAdmins error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -157,7 +157,7 @@ export const createAdmin = async (req, res) => {
         if (error.name === 'ValidationError' || error.code === 11000) {
             return res.status(400).json({ success: false, message: error.message });
         }
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -222,7 +222,7 @@ export const updateAdmin = async (req, res) => {
         if (error.name === 'ValidationError' || error.code === 11000) {
             return res.status(400).json({ success: false, message: error.message });
         }
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -251,7 +251,7 @@ export const suspendAdmin = async (req, res) => {
         res.status(200).json({ success: true, data: adminObj });
     } catch (error) {
         console.error('suspendAdmin error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -275,7 +275,7 @@ export const deleteAdmin = async (req, res) => {
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
         console.error('deleteAdmin error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -320,7 +320,7 @@ export const getAdminStats = async (req, res) => {
         });
     } catch (error) {
         console.error('getAdminStats error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -338,7 +338,7 @@ export const getAllEmergencies = async (req, res) => {
         res.status(200).json({ success: true, data: emergencies });
     } catch (error) {
         console.error('SuperAdmin getAllEmergencies error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -357,7 +357,7 @@ export const getEmergencyById = async (req, res) => {
         res.status(200).json({ success: true, data: emergency });
     } catch (error) {
         console.error('getEmergencyById error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -410,7 +410,7 @@ export const assignEmergency = async (req, res) => {
         res.status(200).json({ success: true, data: emergency });
     } catch (error) {
         console.error('assignEmergency error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -449,7 +449,7 @@ export const updateEmergencyStatusSA = async (req, res) => {
         res.status(200).json({ success: true, data: emergency });
     } catch (error) {
         console.error('updateEmergencyStatusSA error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -479,7 +479,7 @@ export const deleteEmergency = async (req, res) => {
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
         console.error('deleteEmergency error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -495,7 +495,7 @@ export const getAllPlatformUsers = async (req, res) => {
         res.status(200).json({ success: true, data: users });
     } catch (error) {
         console.error('getAllPlatformUsers error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -507,7 +507,7 @@ export const getAllDoctors = async (req, res) => {
         res.status(200).json({ success: true, data: doctors });
     } catch (error) {
         console.error('SuperAdmin getAllDoctors error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -520,7 +520,7 @@ export const getAllAppointments = async (req, res) => {
         res.status(200).json({ success: true, data: appointments });
     } catch (error) {
         console.error('SuperAdmin getAllAppointments error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -532,7 +532,7 @@ export const getAllSupportTickets = async (req, res) => {
         res.status(200).json({ success: true, data: tickets });
     } catch (error) {
         console.error('SuperAdmin getAllSupportTickets error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -545,7 +545,7 @@ export const getAllAuditLogs = async (req, res) => {
         res.status(200).json({ success: true, data: logs });
     } catch (error) {
         console.error('SuperAdmin getAllAuditLogs error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -616,7 +616,7 @@ export const getAnalytics = async (req, res) => {
         });
     } catch (error) {
         console.error('getAnalytics error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -639,7 +639,7 @@ export const getPlatformSettings = async (req, res) => {
         });
     } catch (error) {
         console.error('getPlatformSettings error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -660,7 +660,7 @@ export const updatePlatformSettings = async (req, res) => {
         });
     } catch (error) {
         console.error('updatePlatformSettings error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -707,6 +707,6 @@ export const verifyHospital = async (req, res) => {
         });
     } catch (error) {
         console.error('verifyHospital error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };

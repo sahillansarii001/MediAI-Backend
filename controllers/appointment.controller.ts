@@ -5,6 +5,7 @@ import Notification from '../models/Notification.js';
 import Doctor from '../models/Doctor.js';
 import Report from '../models/Report.js';
 import HealthVitals from '../models/HealthVitals.js';
+import { acquireSlotLock, releaseSlotLock } from '../models/AppointmentLock.js';
 
 // @desc    Create new appointment
 // @route   POST /api/appointments
@@ -91,30 +92,42 @@ export const createAppointment = async (req, res, next) => {
             }
         }
 
-        // Prevent double booking of the same doctor, date and time
-        const dayStart = new Date(appointmentDate);
-        dayStart.setUTCHours(0, 0, 0, 0);
-        const dayEnd = new Date(dayStart);
-        dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
-        const conflict = await Appointment.findOne({
-            doctor,
-            time,
-            date: { $gte: dayStart, $lt: dayEnd },
-            status: { $ne: 'cancelled' }
-        });
-        if (conflict) {
+        // Prevent double booking of the same doctor, date and time.
+        // The lock is acquired before the conflict check so two concurrent requests cannot both pass.
+        const lockKey = `${doctor}_${appointmentDayKey}_${time}`;
+        const locked = await acquireSlotLock(lockKey);
+        if (!locked) {
             return res.status(400).json({ success: false, message: 'Doctor already has an appointment at this date and time' });
         }
-        
-        const appointment = await Appointment.create({
-            patient: req.user._id,
-            doctor,
-            date,
-            time,
-            consultationType,
-            reason,
-            paymentStatus: 'pending'
-        });
+
+        let appointment;
+        try {
+            const dayStart = new Date(appointmentDate);
+            dayStart.setUTCHours(0, 0, 0, 0);
+            const dayEnd = new Date(dayStart);
+            dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+            const conflict = await Appointment.findOne({
+                doctor,
+                time,
+                date: { $gte: dayStart, $lt: dayEnd },
+                status: { $ne: 'cancelled' }
+            });
+            if (conflict) {
+                return res.status(400).json({ success: false, message: 'Doctor already has an appointment at this date and time' });
+            }
+
+            appointment = await Appointment.create({
+                patient: req.user._id,
+                doctor,
+                date,
+                time,
+                consultationType,
+                reason,
+                paymentStatus: 'pending'
+            });
+        } finally {
+            await releaseSlotLock(lockKey);
+        }
         
         res.status(201).json({ success: true, data: appointment });
 
@@ -294,6 +307,7 @@ export const updateAppointment = async (req, res, next) => {
             (req.body.date && new Date(req.body.date).getTime() !== new Date(oldDate).getTime()) ||
             (req.body.time && req.body.time !== oldTime);
 
+        let rescheduleLockKey: string | null = null;
         if (isDateOrTimeChanged) {
             const newDate = req.body.date ? new Date(req.body.date) : new Date(oldDate);
             const newTime = req.body.time || oldTime;
@@ -303,6 +317,11 @@ export const updateAppointment = async (req, res, next) => {
             const newDayKey = newDate.toISOString().split('T')[0];
             if (new Date(`${newDayKey}T${newTime}:00`) < new Date()) {
                 return res.status(400).json({ success: false, message: 'Cannot reschedule an appointment in the past' });
+            }
+            rescheduleLockKey = `${ownerDoctorId}_${newDayKey}_${newTime}`;
+            const locked = await acquireSlotLock(rescheduleLockKey);
+            if (!locked) {
+                return res.status(400).json({ success: false, message: 'Doctor already has an appointment at this date and time' });
             }
             const dayStart = new Date(newDate);
             dayStart.setUTCHours(0, 0, 0, 0);
@@ -316,6 +335,7 @@ export const updateAppointment = async (req, res, next) => {
                 status: { $ne: 'cancelled' }
             });
             if (conflict) {
+                await releaseSlotLock(rescheduleLockKey);
                 return res.status(400).json({ success: false, message: 'Doctor already has an appointment at this date and time' });
             }
         }
@@ -329,9 +349,13 @@ export const updateAppointment = async (req, res, next) => {
         }
 
         // Apply updates
-        appointment = await Appointment.findByIdAndUpdate(req.params.id, updatedData, { new: true, runValidators: true })
-            .populate('patient', 'fullName email')
-            .populate('doctor', 'fullName email');
+        try {
+            appointment = await Appointment.findByIdAndUpdate(req.params.id, updatedData, { new: true, runValidators: true })
+                .populate('patient', 'fullName email')
+                .populate('doctor', 'fullName email');
+        } finally {
+            if (rescheduleLockKey) await releaseSlotLock(rescheduleLockKey);
+        }
 
         const io = req.app.get('io');
 

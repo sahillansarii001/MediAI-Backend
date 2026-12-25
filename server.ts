@@ -6,9 +6,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 
 import connectDatabase from './config/database.js';
 import { errorHandler } from './middleware/error.middleware.js';
+import { createRateLimiter } from './middleware/rateLimiter.middleware.js';
 import { initSocketServer } from './sockets/socketServer.js';
 import { startVideoCallReminderJob } from './jobs/videoCallReminderJob.js';
 
@@ -42,8 +45,23 @@ const httpServer = http.createServer(app);
 const io = initSocketServer(httpServer);
 
 app.set('io', io);
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-app.use(express.json());
+app.disable('x-powered-by');
+const trustProxy = process.env.TRUST_PROXY;
+if (trustProxy) {
+    app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+}
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(cookieParser());
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
+    dotfiles: 'deny',
+    index: false,
+    redirect: false,
+    setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    }
+}));
+app.use(express.json({ limit: '1mb' }));
 
 const SENSITIVE_BODY_KEYS = new Set([
     'password', 'currentPassword', 'newPassword', 'confirmPassword',
@@ -75,6 +93,9 @@ const allowedCorsOrigins = [
 ].filter(Boolean);
 
 app.use(cors({ origin: allowedCorsOrigins, credentials: true }));
+
+const apiLimiter = createRateLimiter({ prefix: 'api', max: 3000, windowMs: 15 * 60 * 1000, byEmail: false });
+app.use('/api', apiLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/doctors', doctorRoutes);

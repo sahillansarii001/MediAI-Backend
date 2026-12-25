@@ -50,6 +50,9 @@ export function initSocketServer(httpServer) {
             if (accountStatus === 'suspended') {
                 return next(new Error('Account is suspended'));
             }
+            if ((decoded.tv ?? 0) !== (account.tokenVersion ?? 0)) {
+                return next(new Error('Session is no longer valid'));
+            }
 
             const role = decoded.role === 'doctor' ? 'doctor' : account.role;
             socket.user = {

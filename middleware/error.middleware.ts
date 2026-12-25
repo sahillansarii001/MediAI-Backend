@@ -1,33 +1,41 @@
 export const errorHandler = (err, req, res, next) => {
-    let error = { ...err };
-    error.message = err.message;
+    if (res.headersSent) return next(err);
 
-    // Log to console for dev
-    console.error('Error in middleware:', err.name, err.message, err);
+    console.error('Error in middleware:', err?.name, err?.message);
 
-    // Mongoose bad ObjectId
-    if (err.name === 'CastError') {
-        const message = `Resource not found`;
-        error = new Error(message);
-        error.statusCode = 404;
+    let statusCode = 500;
+    let message = 'Internal server error';
+
+    if (err?.name === 'CastError') {
+        statusCode = 404;
+        message = 'Resource not found';
+    } else if (err?.code === 11000) {
+        statusCode = 400;
+        message = 'Duplicate field value entered';
+    } else if (err?.name === 'ValidationError') {
+        statusCode = 400;
+        message = Object.values(err.errors || {}).map((val: any) => val.message).join(', ') || 'Validation failed';
+    } else if (err?.name === 'MulterError') {
+        statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+        message = err.code === 'LIMIT_FILE_SIZE'
+            ? 'File is too large. Maximum size is 10 MB.'
+            : 'Invalid file upload';
+    } else if (err?.type === 'entity.too.large') {
+        statusCode = 413;
+        message = 'Request body is too large';
+    } else if (err instanceof SyntaxError && (err as any).status === 400) {
+        statusCode = 400;
+        message = 'Invalid JSON body';
+    } else if (err?.status === 400 || err?.statusCode === 400) {
+        statusCode = 400;
+        message = err.message || 'Bad request';
+    } else if (err?.status === 404 || err?.statusCode === 404) {
+        statusCode = 404;
+        message = err.message || 'Not found';
     }
 
-    // Mongoose duplicate key
-    if (err.code === 11000) {
-        const message = 'Duplicate field value entered';
-        error = new Error(message);
-        error.statusCode = 400;
-    }
-
-    // Mongoose validation error
-    if (err.name === 'ValidationError') {
-        const message = Object.values(err.errors).map((val: any) => val.message).join(', ');
-        error = new Error(message);
-        error.statusCode = 400;
-    }
-
-    res.status(error.statusCode || 500).json({
+    res.status(statusCode).json({
         success: false,
-        message: error.message || 'Server Error'
+        message
     });
 };

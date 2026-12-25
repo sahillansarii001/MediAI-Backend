@@ -19,7 +19,7 @@ export const getAllUsers = async (req, res) => {
         res.status(200).json({ success: true, data: users });
     } catch (error) {
         console.error('getAllUsers error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -56,7 +56,7 @@ export const addUser = async (req, res) => {
         if (error.name === 'ValidationError' || error.code === 11000) {
             return res.status(400).json({ success: false, message: error.message });
         }
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -139,7 +139,7 @@ export const editUser = async (req, res) => {
         if (error.name === 'ValidationError' || error.code === 11000) {
             return res.status(400).json({ success: false, message: error.message });
         }
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -160,7 +160,7 @@ export const deleteUser = async (req, res) => {
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
         console.error('deleteUser error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -186,7 +186,7 @@ export const toggleUserStatus = async (req, res) => {
         res.status(200).json({ success: true, data: updatedUser });
     } catch (error) {
         console.error('toggleUserStatus error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -199,7 +199,7 @@ export const getAllDoctors = async (req, res) => {
         res.status(200).json({ success: true, data: doctors });
     } catch (error) {
         console.error('getAllDoctors error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -211,7 +211,7 @@ export const getPendingDoctors = async (req, res) => {
         res.status(200).json({ success: true, data: doctors });
     } catch (error) {
         console.error('getPendingDoctors error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -255,7 +255,7 @@ export const addDoctor = async (req, res) => {
         if (error.name === 'ValidationError' || error.code === 11000) {
             return res.status(400).json({ success: false, message: error.message });
         }
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -357,7 +357,7 @@ export const verifyDoctor = async (req, res) => {
         res.status(200).json({ success: true, data: doctorObj });
     } catch (error) {
         console.error('verifyDoctor error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -422,7 +422,7 @@ export const editDoctor = async (req, res) => {
         if (error.name === 'ValidationError' || error.code === 11000) {
             return res.status(400).json({ success: false, message: error.message });
         }
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -432,7 +432,7 @@ export const deleteDoctor = async (req, res) => {
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
         console.error('deleteDoctor error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -444,7 +444,7 @@ export const getUserEmergencies = async (req, res) => {
         res.status(200).json({ success: true, data: emergencies });
     } catch (error) {
         console.error('getUserEmergencies error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -458,7 +458,7 @@ export const getAllAppointments = async (req, res) => {
         res.status(200).json({ success: true, data: appointments });
     } catch (error) {
         console.error('getAllAppointments error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -472,7 +472,7 @@ export const getAllReports = async (req, res) => {
         res.status(200).json({ success: true, data: reports });
     } catch (error) {
         console.error('getAllReports error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -485,7 +485,7 @@ export const getAllEmergencies = async (req, res) => {
         res.status(200).json({ success: true, data: emergencies });
     } catch (error) {
         console.error('getAllEmergencies error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -499,7 +499,7 @@ export const getAllTransactions = async (req, res) => {
         res.status(200).json({ success: true, data: transactions });
     } catch (error) {
         console.error('getAllTransactions error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -512,7 +512,7 @@ export const addTransaction = async (req, res) => {
         if (error.name === 'ValidationError' || error.code === 11000) {
             return res.status(400).json({ success: false, message: error.message });
         }
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -527,7 +527,7 @@ export const updateTransactionStatus = async (req, res) => {
         res.status(200).json({ success: true, data: transaction });
     } catch (error) {
         console.error('updateTransactionStatus error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -538,7 +538,7 @@ export const deleteTransaction = async (req, res) => {
         res.status(200).json({ success: true, message: 'Transaction deleted successfully' });
     } catch (error) {
         console.error('deleteTransaction error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -551,7 +551,7 @@ export const getAllAuditLogs = async (req, res) => {
         res.status(200).json({ success: true, data: logs });
     } catch (error) {
         console.error('getAllAuditLogs error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -650,7 +650,7 @@ export const getDashboardStats = async (req, res) => {
         });
     } catch (error) {
         console.error('getDashboardStats error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -680,7 +680,7 @@ export const updateEmergencyStatus = async (req, res) => {
         res.status(200).json({ success: true, data: emergency });
     } catch (error) {
         console.error('updateEmergencyStatus error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -706,6 +706,6 @@ export const archiveEmergency = async (req, res) => {
         res.status(200).json({ success: true, data: emergency });
     } catch (error) {
         console.error('archiveEmergency error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };

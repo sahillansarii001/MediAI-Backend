@@ -5,6 +5,7 @@
   "main": "dist/server.js",
   "scripts": {
     "test": "node --import tsx --test tests/unit.test.ts tests/api.test.ts",
+    "test:coverage": "node --import tsx --test --experimental-test-coverage tests/unit.test.ts tests/api.test.ts",
     "dev": "nodemon",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
@@ -21,11 +22,14 @@
     "bcryptjs": "^3.0.3",
     "canvas": "^3.2.3",
     "cloudinary": "^2.10.0",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "form-data": "^4.0.5",
     "googleapis": "^176.0.0",
+    "helmet": "^9.0.0",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.6.2",
     "multer": "^2.1.1",
@@ -33,7 +37,8 @@
     "openai": "^6.41.0",
     "sharp": "^0.35.2",
     "socket.io": "^4.8.3",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "zod": "^4.6.7"
   },
   "repository": {
     "type": "git",
@@ -45,6 +50,7 @@
   "homepage": "https://github.com/sahillansarii001/MediAI-Backend#readme",
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
+    "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",

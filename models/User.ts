@@ -81,6 +81,8 @@ const userSchema = new mongoose.Schema({
     otp: { type: String },
     otpExpire: { type: Date },
     mustChangePassword: { type: Boolean, default: false },
+    tokenVersion: { type: Number, default: 0 },
+    refreshTokenHash: { type: String, select: false },
     resetPasswordToken: String,
     resetPasswordExpire: Date
 }, { timestamps: true });

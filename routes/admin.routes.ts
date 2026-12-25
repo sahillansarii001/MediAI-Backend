@@ -10,6 +10,8 @@ import {
 } from '../controllers/supportTicket.controller.js';
 import { protect } from '../middleware/auth.middleware.js';
 import { authorize } from '../middleware/role.middleware.js';
+import { validateBody } from '../middleware/validate.middleware.js';
+import { adminUserSchema, emergencyStatusSchema, transactionCreateSchema, transactionStatusSchema, supportTicketUpdateSchema } from '../validation/schemas.js';
 
 const router = express.Router();
 
@@ -20,7 +22,7 @@ router.use(authorize('admin', 'super_admin'));
 // User routes
 router.route('/users')
     .get(getAllUsers)
-    .post(addUser);
+    .post(validateBody(adminUserSchema), addUser);
 router.route('/users/:id')
     .put(editUser)
     .delete(deleteUser);
@@ -42,14 +44,14 @@ router.route('/doctors/:id')
 router.get('/appointments', getAllAppointments);
 router.get('/reports', getAllReports);
 router.get('/emergencies', getAllEmergencies);
-router.patch('/emergencies/:id/status', updateEmergencyStatus);
+router.patch('/emergencies/:id/status', validateBody(emergencyStatusSchema), updateEmergencyStatus);
 router.patch('/emergencies/:id/archive', archiveEmergency);
 
 // Transactions
 router.route('/transactions')
     .get(getAllTransactions)
-    .post(addTransaction);
-router.patch('/transactions/:id/status', updateTransactionStatus);
+    .post(validateBody(transactionCreateSchema), addTransaction);
+router.patch('/transactions/:id/status', validateBody(transactionStatusSchema), updateTransactionStatus);
 router.delete('/transactions/:id', deleteTransaction);
 
 // Audit Logs
@@ -57,7 +59,7 @@ router.get('/audit-logs', getAllAuditLogs);
 
 // Support Ticket Management
 router.get('/support-tickets', getAllTickets);
-router.patch('/support-tickets/:id', updateTicketStatus);
+router.patch('/support-tickets/:id', validateBody(supportTicketUpdateSchema), updateTicketStatus);
 router.delete('/support-tickets/:id', deleteTicketAdmin);
 
 router.get('/stats', getDashboardStats);
