@@ -373,10 +373,15 @@ describe('2. Authentication and account lifecycle', () => {
         assert.equal(me.data.data.onlineStatus, 'available');
     });
 
-    test('change password endpoint currently returns 404 (defect: authenticated req.user has no id field)', async () => {
-        const r = await api('PUT', '/auth/change-password', { token: s.temp.token, body: { currentPassword: 'Temp@1234', newPassword: 'NewPass@1' } });
-        assert.equal(r.status, 404);
-        assert.match(r.data.message, /User not found/i);
+    test('change password: wrong current password 401, valid 200, new password works', async () => {
+        let r = await api('PUT', '/auth/change-password', { token: s.temp.token, body: { currentPassword: 'Wrong@123', newPassword: 'NewPass@1' } });
+        assert.equal(r.status, 401);
+
+        r = await api('PUT', '/auth/change-password', { token: s.temp.token, body: { currentPassword: 'Temp@1234', newPassword: 'NewPass@1' } });
+        assert.equal(r.status, 200);
+
+        const ok = await login('temp@test.local', 'NewPass@1', 'patient');
+        assert.equal(ok.status, 200);
     });
 
     test('forgot password -> reset token -> reset password -> login', async () => {
@@ -473,6 +478,10 @@ describe('2. Authentication and account lifecycle', () => {
         const hosp = await User.findOne({ email: 'hospital@test.local' });
         assert.ok(hosp);
         assert.equal(hosp.role, 'admin');
+
+        // Pending (unapproved) hospital admin cannot log in
+        r = await login('hospital@test.local', 'Hosp@1234', 'admin');
+        assert.equal(r.status, 401);
 
         r = await api('PATCH', `/super-admin/admins/${hosp._id}/verify`, { token: T.superAdmin, body: { status: 'unknown' } });
         assert.equal(r.status, 400);
@@ -578,6 +587,42 @@ describe('4. Appointments flow', () => {
         assert.match(r.data.message, /break/i);
 
         // Reset break
+        await api('PATCH', '/auth/profile', { token: T.doctor1, body: { dailyBreak: { enabled: false, startTime: '13:00', endTime: '14:00' } } });
+    });
+
+    test('appointment guards: past date 400, double booking 400, overnight break 400', async () => {
+        let r = await api('POST', '/appointments', {
+            token: T.patient,
+            body: { doctor: String(s.doctor1._id), date: '2020-01-06T12:00:00.000Z', time: '10:00', consultationType: 'online', reason: 'Past' }
+        });
+        assert.equal(r.status, 400);
+        assert.match(r.data.message, /past/i);
+
+        r = await api('POST', '/appointments', {
+            token: T.patient,
+            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '16:00', consultationType: 'online', reason: 'First' }
+        });
+        assert.equal(r.status, 201);
+        r = await api('POST', '/appointments', {
+            token: T.patient2,
+            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '16:00', consultationType: 'online', reason: 'Double' }
+        });
+        assert.equal(r.status, 400);
+        assert.match(r.data.message, /already has an appointment/i);
+
+        await api('PATCH', '/auth/profile', { token: T.doctor1, body: { dailyBreak: { enabled: true, startTime: '22:00', endTime: '06:00' } } });
+        r = await api('POST', '/appointments', {
+            token: T.patient,
+            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '23:00', consultationType: 'online', reason: 'Overnight' }
+        });
+        assert.equal(r.status, 400);
+        assert.match(r.data.message, /break/i);
+        r = await api('POST', '/appointments', {
+            token: T.patient,
+            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '05:00', consultationType: 'online', reason: 'Overnight early' }
+        });
+        assert.equal(r.status, 400);
+        assert.match(r.data.message, /break/i);
         await api('PATCH', '/auth/profile', { token: T.doctor1, body: { dailyBreak: { enabled: false, startTime: '13:00', endTime: '14:00' } } });
     });
 
@@ -749,13 +794,30 @@ describe('5. Consultation payments and access flags', () => {
         assert.equal(r.status, 404);
     });
 
-    test('checkout validations: invalid type 400, missing appointment 404', async () => {
+    test('checkout validations: invalid type 400, missing appointment 404, chat checkout works', async () => {
         let r = await api('POST', '/payment/checkout', { token: T.patient, body: { type: 'bogus', itemId: s.appt1 } });
         assert.equal(r.status, 400);
         r = await api('POST', '/payment/checkout', { token: T.patient, body: { type: 'appointment', itemId: String(new mongoose.Types.ObjectId()) } });
         assert.equal(r.status, 404);
         r = await api('POST', '/payment/simulate-webhook', { token: T.patient, body: { type: 'bogus', itemId: s.appt1 } });
         assert.equal(r.status, 400);
+
+        r = await api('POST', '/payment/checkout', { token: T.patient, body: { type: 'chat', itemId: s.apptChatId } });
+        assert.equal(r.status, 200);
+        assert.match(r.data.data.url, /type=chat/);
+        const chat = await Chat.findById(s.apptChatId);
+        assert.equal(chat.amount >= 100, true);
+    });
+
+    test('payment ownership: another patient cannot checkout or pay for someone else\'s item', async () => {
+        let r = await api('POST', '/payment/checkout', { token: T.patient2, body: { type: 'appointment', itemId: s.appt1 } });
+        assert.equal(r.status, 403);
+        r = await api('POST', '/payment/simulate-webhook', { token: T.patient2, body: { type: 'appointment', itemId: s.appt1 } });
+        assert.equal(r.status, 403);
+        r = await api('POST', '/payment/checkout', { token: T.patient2, body: { type: 'chat', itemId: s.apptChatId } });
+        assert.equal(r.status, 403);
+        r = await api('POST', '/payment/consultation', { token: T.patient2, body: { type: 'chat', chatId: s.apptChatId, doctorId: String(s.doctor1._id) } });
+        assert.equal(r.status, 403);
     });
 });
 
@@ -1437,13 +1499,14 @@ describe('14. Hospital admin management', () => {
         });
         assert.equal(r.status, 201);
         assert.equal(r.data.data.role, 'patient');
+        assert.equal(r.data.data.password, undefined);
         s.madeUser = r.data.data._id;
 
-        // default password works after setting verified (created verified false)
+        // duplicate email is rejected with 400
         r = await api('POST', '/admin/users', {
             token: T.admin, body: { fullName: 'Admin Made', email: 'adminmade@test.local' }
         });
-        assert.equal(r.status, 500);
+        assert.equal(r.status, 400);
 
         r = await api('PUT', `/admin/users/${s.madeUser}`, { token: T.admin, body: { fullName: 'Admin Made 2', phone: '123' } });
         assert.equal(r.status, 200);
@@ -1458,6 +1521,61 @@ describe('14. Hospital admin management', () => {
 
         r = await api('PUT', `/admin/users/${new mongoose.Types.ObjectId()}`, { token: T.admin, body: { fullName: 'X' } });
         assert.equal(r.status, 404);
+    });
+
+    test('user edit safety: role ignored, duplicate email 400, accountStatus maps to isActive, toggle hides password', async () => {
+        let r = await api('POST', '/admin/users', {
+            token: T.admin, body: { fullName: 'Edit Test', email: 'edittest@test.local', age: 25, sex: 'male' }
+        });
+        assert.equal(r.status, 201);
+        const id = r.data.data._id;
+
+        r = await api('PUT', `/admin/users/${id}`, { token: T.admin, body: { role: 'super_admin', fullName: 'Edit Test 2' } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.role, 'patient');
+
+        r = await api('PUT', `/admin/users/${id}`, { token: T.admin, body: { email: 'patient@test.local' } });
+        assert.equal(r.status, 400);
+
+        r = await api('PUT', `/admin/users/${id}`, { token: T.admin, body: { accountStatus: 'suspended' } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.isActive, false);
+        assert.equal(r.data.data.accountStatus, 'suspended');
+
+        r = await api('PUT', `/admin/users/${id}/status`, { token: T.admin });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.isActive, true);
+        assert.equal(r.data.data.password, undefined);
+
+        await api('DELETE', `/admin/users/${id}`, { token: T.admin });
+    });
+
+    test('doctor edit hashes a new password, hides it in the response, and rejects duplicate email', async () => {
+        let r = await api('POST', '/admin/doctors', {
+            token: T.admin,
+            body: { fullName: 'Dr Edit', email: 'editdoc@test.local', password: 'Doc@12345', specialization: 'ENT', licenseNumber: 'LIC-800', yearsOfExperience: 3 }
+        });
+        assert.equal(r.status, 201);
+        const id = r.data.data._id;
+
+        r = await api('PUT', `/admin/doctors/${id}`, { token: T.admin, body: { password: 'NewDoc@123', phone: '9000001234' } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.password, undefined);
+        assert.equal(r.data.data.phone, '9000001234');
+
+        const saved = await Doctor.findById(id);
+        assert.match(saved.password, /^\$2[aby]\$/);
+        assert.notEqual(saved.password, 'NewDoc@123');
+
+        r = await api('PUT', `/admin/doctors/${id}`, { token: T.admin, body: { email: 'doc@test.local' } });
+        assert.equal(r.status, 400);
+
+        await api('DELETE', `/admin/doctors/${id}`, { token: T.admin });
+    });
+
+    test('admin emergency status rejects invalid values with 400', async () => {
+        const r = await api('PATCH', `/admin/emergencies/${s.patientEmergency}/status`, { token: T.admin, body: { status: 'bogus' } });
+        assert.equal(r.status, 400);
     });
 
     test('doctor management: add validation/duplicate/valid, pending list, edit, delete', async () => {
@@ -1758,8 +1876,8 @@ describe('17. AI, OCR and upload validation', () => {
 // ---------------------------------------------------------------------------
 describe('18. Socket.IO real-time flow', () => {
     test('admin room receives emergency_alert, chat signaling and message broadcast', async () => {
-        const connect = () => new Promise((resolve, reject) => {
-            const sock = ioClient(BASE, { transports: ['websocket'], reconnection: false });
+        const connect = (token) => new Promise((resolve, reject) => {
+            const sock = ioClient(BASE, { transports: ['websocket'], reconnection: false, auth: { token } });
             sock.once('connect', () => resolve(sock));
             sock.once('connect_error', reject);
         });
@@ -1768,9 +1886,9 @@ describe('18. Socket.IO real-time flow', () => {
             sock.once(ev, (data) => { clearTimeout(t); resolve(data); });
         });
 
-        const adminSock = await connect();
-        const docSock = await connect();
-        const patSock = await connect();
+        const adminSock = await connect(T.admin);
+        const docSock = await connect(T.doctor1);
+        const patSock = await connect(T.patient);
 
         try {
             // Room join + emergency broadcast
@@ -1850,91 +1968,107 @@ describe('18. Socket.IO real-time flow', () => {
 });
 
 // ---------------------------------------------------------------------------
-describe('19. Known defects and contract mismatches (current behaviour documented)', () => {
-    test('missing route: POST /api/uploads (used by patient records page) returns 404', async () => {
+describe('19. Defect fixes: uploads, routes, validation and ownership checks', () => {
+    test('uploads endpoint: missing file 400, valid file 201 with URL', async () => {
+        let r = await api('POST', '/uploads', { token: T.patient, form: new FormData() });
+        assert.equal(r.status, 400);
+
         const form = new FormData();
         form.append('file', new Blob(['hello'], { type: 'text/plain' }), 'doc.txt');
-        const r = await api('POST', '/uploads', { token: T.patient, form });
-        assert.equal(r.status, 404);
+        r = await api('POST', '/uploads', { token: T.patient, form });
+        assert.equal(r.status, 201);
+        assert.match(r.data.data.url, /^\/uploads\//);
     });
 
-    test('method mismatch: patient notifications page uses PUT /notifications/:id/read (404), backend only accepts PATCH', async () => {
+    test('notification read works with both PUT and PATCH', async () => {
         const n = await Notification.create({
-            recipient: s.patient._id, recipientModel: 'User', title: 'Defect probe', message: 'x', type: 'general', route: '/patient/notifications'
+            recipient: s.patient._id, recipientModel: 'User', title: 'Read probe', message: 'x', type: 'general', route: '/patient/notifications'
         });
         let r = await api('PUT', `/notifications/${n._id}/read`, { token: T.patient });
-        assert.equal(r.status, 404);
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.isRead, true);
         r = await api('PATCH', `/notifications/${n._id}/read`, { token: T.patient });
         assert.equal(r.status, 200);
     });
 
-    test('missing routes used by frontend: GET /doctor/transactions (404), GET /admin/users/:id/emergencies (404)', async () => {
-        let r = await api('GET', '/doctor/transactions', { token: T.doctor1 });
-        assert.equal(r.status, 404);
-        r = await api('GET', `/admin/users/${s.patient._id}/emergencies`, { token: T.superAdmin });
-        assert.equal(r.status, 404);
+    test('doctor transactions and user emergencies routes exist', async () => {
+        let r = await api('GET', '/doctors/transactions', { token: T.doctor1 });
+        assert.equal(r.status, 200);
+        assert.ok(Array.isArray(r.data.data));
+        assert.ok(r.data.data.length >= 1);
+
+        r = await api('GET', `/admin/users/${s.patient._id}/emergencies`, { token: T.admin });
+        assert.equal(r.status, 200);
+        assert.ok(Array.isArray(r.data.data));
+        assert.ok(r.data.data.length >= 1);
     });
 
-    test('doctor approval in-app notification is never created (Notification.create missing required route field, error swallowed)', async () => {
-        const count = await Notification.countDocuments({ recipient: s.pendingDoctor._id, recipientModel: 'Doctor' });
-        assert.equal(count, 0);
+    test('doctor approval in-app notification is created with a route', async () => {
+        const notif = await Notification.findOne({ recipient: s.newDoctor.doc._id, recipientModel: 'Doctor', type: 'account_approved' });
+        assert.ok(notif);
+        assert.ok(notif.route);
     });
 
-    test('reminder status accepts invalid enum value (updateReminderStatus has no validators)', async () => {
+    test('reminder status rejects invalid enum value with 400', async () => {
         const rem = await MedicineReminder.create({ patient: s.patient2._id, medicineName: 'Enum probe', period: 'morning', time: '09:00' });
         const r = await api('PUT', `/medicines/${rem._id}/status`, { token: T.patient2, body: { status: 'banana' } });
-        assert.equal(r.status, 200);
-        assert.equal(r.data.data.status, 'banana');
+        assert.equal(r.status, 400);
+        const reloaded = await MedicineReminder.findById(rem._id);
+        assert.equal(reloaded.status, 'pending');
         await MedicineReminder.deleteOne({ _id: rem._id });
     });
 
-    test('password hash exposed by POST /admin/users response', async () => {
+    test('POST /admin/users response has no password hash', async () => {
         const r = await api('POST', '/admin/users', {
             token: T.admin, body: { fullName: 'Hash Probe', email: 'hashprobe@test.local', age: 22, sex: 'male' }
         });
         assert.equal(r.status, 201);
-        assert.match(r.data.data.password, /^\$2[aby]\$/);
+        assert.equal(r.data.data.password, undefined);
         await User.deleteOne({ email: 'hashprobe@test.local' });
     });
 
-    test('GET /super-admin/support-tickets returns 500 (invalid populate path "user")', async () => {
+    test('GET /super-admin/support-tickets returns a ticket list', async () => {
         const r = await api('GET', '/super-admin/support-tickets', { token: T.superAdmin });
-        assert.equal(r.status, 500);
+        assert.equal(r.status, 200);
+        assert.ok(Array.isArray(r.data.data));
+        assert.ok(r.data.data.length >= 1);
     });
 
-    test('invalid doctor ObjectId returns 500 instead of 404/400', async () => {
+    test('invalid doctor ObjectId returns 404', async () => {
         const r = await api('GET', '/doctors/not-a-valid-id');
-        assert.equal(r.status, 500);
+        assert.equal(r.status, 404);
     });
 
-    test('medicine stock add with missing required fields returns 500 instead of 400', async () => {
+    test('medicine stock add with missing required fields returns 400', async () => {
         const r = await api('POST', '/medicine-stock', { token: T.admin, body: { name: 'No price' } });
-        assert.equal(r.status, 500);
+        assert.equal(r.status, 400);
     });
 
-    test('missing ownership checks: other patient can read chat, edit notification, edit/delete reminder, delete report, cancel appointment', async () => {
+    test('ownership checks: unrelated patient gets 403 for chat, notification, reminder, report and appointment', async () => {
         // Chat read by unrelated patient
         let r = await api('GET', `/chats/${s.chat1}`, { token: T.patient2 });
-        assert.equal(r.status, 200);
+        assert.equal(r.status, 403);
 
         // Notification read by unrelated user
         const n = await Notification.create({
             recipient: s.patient._id, recipientModel: 'User', title: 'Ownership probe', message: 'x', type: 'general', route: '/patient/notifications'
         });
         r = await api('PATCH', `/notifications/${n._id}/read`, { token: T.patient2 });
-        assert.equal(r.status, 200);
+        assert.equal(r.status, 403);
+        r = await api('DELETE', `/notifications/${n._id}`, { token: T.patient2 });
+        assert.equal(r.status, 403);
 
         // Reminder edited/deleted by unrelated user
         const rem = await MedicineReminder.create({ patient: s.patient._id, medicineName: 'Probe', period: 'morning', time: '08:00' });
         r = await api('PUT', `/medicines/${rem._id}`, { token: T.patient2, body: { instructions: 'changed' } });
-        assert.equal(r.status, 200);
+        assert.equal(r.status, 403);
         r = await api('DELETE', `/medicines/${rem._id}`, { token: T.patient2 });
-        assert.equal(r.status, 200);
+        assert.equal(r.status, 403);
 
         // Report deleted by unrelated patient
         const rep = await Report.create({ patient: s.patient._id, doctor: s.doctor2._id, title: 'Probe Report', summary: 'S', status: 'Approved' });
         r = await api('DELETE', `/reports/${rep._id}`, { token: T.patient2 });
-        assert.equal(r.status, 200);
+        assert.equal(r.status, 403);
 
         // Appointment cancelled by unrelated patient
         const appt = await Appointment.create({
@@ -1942,6 +2076,128 @@ describe('19. Known defects and contract mismatches (current behaviour documente
             time: '12:00', consultationType: 'online', reason: 'Probe'
         });
         r = await api('PUT', `/appointments/${appt._id}`, { token: T.patient2, body: { status: 'cancelled' } });
-        assert.equal(r.status, 200);
+        assert.equal(r.status, 403);
+    });
+});
+
+// ---------------------------------------------------------------------------
+describe('20. Second-pass findings: socket auth, login lockout, realtime events, report ownership', () => {
+    const connect = (token) => new Promise((resolve, reject) => {
+        const sock = ioClient(BASE, { transports: ['websocket'], reconnection: false, auth: { token } });
+        sock.once('connect', () => resolve(sock));
+        sock.once('connect_error', reject);
+    });
+    const collect = (sock, ev) => {
+        const seen = [];
+        sock.on(ev, (data) => seen.push(data));
+        return seen;
+    };
+    const waitUntil = async (fn, timeout = 3000) => {
+        const start = Date.now();
+        while (!fn() && Date.now() - start < timeout) await sleep(50);
+        return fn();
+    };
+
+    test('Socket.IO requires auth: anonymous socket is rejected, and a patient cannot join the admin room', async () => {
+        const anonResult = await new Promise((resolve) => {
+            const sock = ioClient(BASE, { transports: ['websocket'], reconnection: false, timeout: 2000 });
+            const t = setTimeout(() => { sock.disconnect(); resolve('timeout'); }, 3000);
+            sock.once('connect_error', (e) => { clearTimeout(t); sock.disconnect(); resolve(e.message); });
+            sock.once('connect', () => { clearTimeout(t); sock.disconnect(); resolve('connected'); });
+        });
+        assert.notEqual(anonResult, 'connected');
+        assert.notEqual(anonResult, 'timeout');
+
+        const patSock = await connect(T.patient);
+        try {
+            const denied = collect(patSock, 'joinRoomDenied');
+            patSock.emit('joinRoom', 'admin');
+            assert.ok(await waitUntil(() => denied.length > 0), 'patient joinRoom admin must be denied');
+            assert.equal(denied[0].room, 'admin');
+
+            const alerts = collect(patSock, 'emergency_alert');
+            const sos = await api('POST', '/emergency', {
+                token: T.patient,
+                body: { symptoms: 'Anon socket probe', riskLevel: 'High', latitude: 28.62, longitude: 77.21 }
+            });
+            assert.equal(sos.status, 201);
+            await sleep(500);
+            assert.equal(alerts.length, 0, 'patient socket must not receive admin room emergency alerts');
+        } finally {
+            patSock.disconnect();
+            await sleep(100);
+        }
+    });
+
+    test('login brute-force limit: 8 wrong passwords return 401, then the email is locked with 429', async () => {
+        for (let i = 0; i < 8; i++) {
+            const r = await login('patient2@test.local', 'WrongPass!1', 'patient');
+            assert.equal(r.status, 401);
+        }
+        const locked = await login('patient2@test.local', PASSWORD, 'patient');
+        assert.equal(locked.status, 429);
+
+        // Other accounts are not locked
+        const other = await login('patient3@test.local', PASSWORD, 'patient');
+        assert.equal(other.status, 200);
+    });
+
+    test('realtime events: messageDeleted, reportReady and appointmentCancelledAdmin are emitted', async () => {
+        const adminSock = await connect(T.admin);
+        const chatSock = await connect(T.patient);
+        try {
+            const adminDenied = collect(adminSock, 'joinRoomDenied');
+            const chatDenied = collect(chatSock, 'joinRoomDenied');
+            adminSock.emit('joinRoom', 'admin');
+            adminSock.emit('joinRoom', 'admin_room');
+            chatSock.emit('joinRoom', `chat_${s.chat1}`);
+            await sleep(200);
+            assert.equal(adminDenied.length, 0);
+            assert.equal(chatDenied.length, 0);
+
+            const adminEvents = collect(adminSock, 'appointmentCancelledAdmin');
+            const deletedEvents = collect(chatSock, 'messageDeleted');
+            const reportEvents = collect(chatSock, 'reportReady');
+
+            // Delete a message via API -> messageDeleted event
+            const msg = await api('POST', `/chats/${s.chat1}/messages`, { token: T.doctor1, body: { content: 'Delete probe' } });
+            assert.equal(msg.status, 200);
+            const chatDoc = await Chat.findById(s.chat1);
+            const lastIdx = chatDoc.messages.length - 1;
+            const del = await api('DELETE', `/chats/${s.chat1}/messages/${lastIdx}`, { token: T.doctor1 });
+            assert.equal(del.status, 200);
+            assert.ok(await waitUntil(() => deletedEvents.length > 0), 'messageDeleted not emitted');
+            assert.equal(deletedEvents[0].chatId, s.chat1);
+            assert.equal(deletedEvents[0].index, lastIdx);
+
+            // Approve a report -> reportReady event
+            const rep = await Report.create({ patient: s.patient._id, doctor: s.doctor1._id, chatId: s.chat1, title: 'Socket Report Probe', summary: 'S', status: 'Draft by AI' });
+            const appr = await api('PUT', `/reports/${rep._id}/status`, { token: T.doctor1, body: { status: 'Approved' } });
+            assert.equal(appr.status, 200);
+            assert.ok(await waitUntil(() => reportEvents.length > 0), 'reportReady not emitted');
+            assert.equal(reportEvents[0].chatId, s.chat1);
+
+            // Cancel an appointment -> appointmentCancelledAdmin event on admin room
+            const appt = await Appointment.create({
+                patient: s.patient._id, doctor: s.doctor1._id, date: new Date('2026-12-29T09:30:00.000Z'),
+                time: '15:00', consultationType: 'online', reason: 'Socket cancel probe'
+            });
+            const canc = await api('PUT', `/appointments/${appt._id}`, { token: T.patient, body: { status: 'cancelled' } });
+            assert.equal(canc.status, 200);
+            assert.ok(await waitUntil(() => adminEvents.length > 0), 'appointmentCancelledAdmin not emitted');
+            assert.ok(adminEvents[0].message);
+        } finally {
+            adminSock.disconnect();
+            chatSock.disconnect();
+            await sleep(100);
+        }
+    });
+
+    test('ownership check: doctor 2 cannot approve doctor 1 report', async () => {
+        const rep = await Report.create({ patient: s.patient._id, doctor: s.doctor1._id, title: 'Cross Doctor Probe', summary: 'S', status: 'Draft by AI' });
+        const r = await api('PUT', `/reports/${rep._id}/status`, { token: T.doctor2, body: { status: 'Approved' } });
+        assert.equal(r.status, 403);
+        const reloaded = await Report.findById(rep._id);
+        assert.equal(reloaded.status, 'Draft by AI');
     });
 });

@@ -2,12 +2,18 @@
 // Prevents spam by limiting requests per phone number and per IP
 
 const rateLimitStore = new Map();
+const loginFailureStore = new Map();
 
 const cleanupExpired = () => {
     const now = Date.now();
     for (const [key, data] of rateLimitStore.entries()) {
         if (now - data.windowStart > data.windowMs) {
             rateLimitStore.delete(key);
+        }
+    }
+    for (const [key, data] of loginFailureStore.entries()) {
+        if (now - data.windowStart > data.windowMs) {
+            loginFailureStore.delete(key);
         }
     }
 };
@@ -30,6 +36,50 @@ const checkLimit = (key, maxRequests, windowMs) => {
 
     record.count++;
     return true;
+};
+
+// Login brute-force protection: lock an email after repeated failures
+const LOGIN_MAX_FAILURES = 8;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+export const isLoginLocked = (key) => {
+    const record = loginFailureStore.get(key);
+    if (!record) return false;
+    if (Date.now() - record.windowStart > record.windowMs) {
+        loginFailureStore.delete(key);
+        return false;
+    }
+    return record.count >= LOGIN_MAX_FAILURES;
+};
+
+export const recordLoginFailure = (key) => {
+    const now = Date.now();
+    const record = loginFailureStore.get(key);
+    if (!record || now - record.windowStart > record.windowMs) {
+        loginFailureStore.set(key, { count: 1, windowStart: now, windowMs: LOGIN_WINDOW_MS });
+        return;
+    }
+    record.count++;
+};
+
+export const clearLoginFailures = (key) => {
+    loginFailureStore.delete(key);
+};
+
+// Generic route rate limiter keyed by email + IP (or IP only)
+export const createRateLimiter = ({ prefix, max, windowMs, byEmail = true }) => {
+    return (req, res, next) => {
+        const ip = req.ip || req.headers['x-forwarded-for'] || req.connection?.remoteAddress || 'unknown';
+        const email = byEmail && req.body?.email ? String(req.body.email).toLowerCase() : '';
+        const key = `${prefix}:${email}|${ip}`;
+        if (!checkLimit(key, max, windowMs)) {
+            return res.status(429).json({
+                success: false,
+                message: 'Too many requests. Please wait before trying again.'
+            });
+        }
+        next();
+    };
 };
 
 export const guestSosRateLimiter = (req, res, next) => {

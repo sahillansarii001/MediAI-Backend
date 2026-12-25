@@ -55,7 +55,7 @@ npm test
 | `/api/auth` | Registration, OTP verification, login, token refresh, password recovery, profiles |
 | `/api/ai` | Symptom checker, symptom image upload, prescription OCR |
 | `/api/appointments` | Booking, listing, rescheduling, approvals, cancellations |
-| `/api/doctors` | Public doctor directory, specialization filter, doctor dashboard stats |
+| `/api/doctors` | Public doctor directory, specialization filter, doctor dashboard stats, doctor transactions |
 | `/api/chats` | Consultation chat lifecycle, messages, seen status, follow-ups |
 | `/api/reports` | Clinical report drafts, edits, approval, retrieval |
 | `/api/medicines` | Patient medicine reminders |
@@ -70,3 +70,4 @@ npm test
 | `/api/patient/vitals` | Patient vitals recording and history |
 | `/api/patient/activity` | Weekly patient activity summary |
 | `/api/payment` | Simulated checkout, webhooks, consultation access payments |
+| `/api/uploads` | Authenticated media upload for patient records (Cloudinary, local fallback) |

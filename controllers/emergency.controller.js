@@ -196,11 +196,29 @@ export const getPatientEmergencyCases = async (req, res, next) => {
 export const updateEmergencyStatus = async (req, res, next) => {
     try {
         const { status } = req.body; // 'assigned', 'resolved'
-        
-        const emergency = await EmergencyCase.findByIdAndUpdate(req.params.id, { status }, { new: true });
-        if (!emergency) return res.status(404).json({ success: false, message: 'Emergency case not found' });
-        
-        res.status(200).json({ success: true, data: emergency });
+        const validStatuses = ['pending', 'assigned', 'dispatched', 'resolved'];
+        if (!validStatuses.includes(status)) {
+            return res.status(400).json({ success: false, message: 'Invalid status' });
+        }
+
+        const existing = await EmergencyCase.findById(req.params.id);
+        if (!existing) return res.status(404).json({ success: false, message: 'Emergency case not found' });
+
+        const uid = String(req.user._id);
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+        const isOwnerPatient = req.user.role === 'patient' && String(existing.patient || '') === uid;
+        const isAssignedDoctor = req.user.role === 'doctor' && (
+            String(existing.assignedDoctor || '') === uid ||
+            (existing.nearestDoctors || []).some(n => String(n.doctor || '') === uid)
+        );
+        if (!isAdmin && !isOwnerPatient && !isAssignedDoctor) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this emergency case' });
+        }
+
+        existing.status = status;
+        await existing.save();
+
+        res.status(200).json({ success: true, data: existing });
     } catch (error) {
         next(error);
     }

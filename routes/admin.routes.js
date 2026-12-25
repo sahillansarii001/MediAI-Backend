@@ -2,7 +2,7 @@ import express from 'express';
 import { 
     getAllUsers, addUser, editUser, deleteUser, toggleUserStatus,
     getAllDoctors, addDoctor, getPendingDoctors, verifyDoctor, editDoctor, deleteDoctor,
-    getAllAppointments, getAllReports, getAllEmergencies, updateEmergencyStatus, archiveEmergency, getDashboardStats,
+    getAllAppointments, getAllReports, getAllEmergencies, getUserEmergencies, updateEmergencyStatus, archiveEmergency, getDashboardStats,
     getAllTransactions, addTransaction, updateTransactionStatus, deleteTransaction, getAllAuditLogs
 } from '../controllers/admin.controller.js';
 import { 
@@ -25,6 +25,7 @@ router.route('/users/:id')
     .put(editUser)
     .delete(deleteUser);
 router.put('/users/:id/status', toggleUserStatus);
+router.get('/users/:id/emergencies', getUserEmergencies);
 
 // Doctor routes
 router.route('/doctors')

@@ -30,14 +30,14 @@ export const protect = async (req, res, next) => {
             
             console.log(`[Auth Middleware] Found user: ${userObj.email}, DB Role: ${userObj.role}, Token Role: ${decoded.role}`);
 
-            // attach role to request for role checking later
-            // We trust the TOKEN role for the session, but we should verify it against DB if possible
+            // Use the current database role so role changes take effect immediately.
             if (userObj.role !== decoded.role) {
-                console.warn(`[Auth] Role mismatch! Token: ${decoded.role}, DB: ${userObj.role}. Using token role.`);
+                console.warn(`[Auth] Role mismatch! Token: ${decoded.role}, DB: ${userObj.role}. Using database role.`);
             }
             
             req.user = userObj;
-            req.user.role = decoded.role;
+            req.user.role = userObj.role;
+            req.user.id = String(userObj._id);
             
             console.log(`[Auth] Authenticated: ${req.user.email} as ${req.user.role}`);
             
@@ -71,7 +71,8 @@ export const optionalProtect = async (req, res, next) => {
             if (req.user) {
                 const userObj = req.user.toObject();
                 req.user = userObj;
-                req.user.role = decoded.role;
+                req.user.role = userObj.role;
+                req.user.id = String(userObj._id);
             }
         } catch (error) {
             console.error('[Optional Auth] Token validation failed:', error.message);

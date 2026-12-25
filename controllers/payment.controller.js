@@ -17,31 +17,37 @@ export const createCheckoutSession = async (req, res, next) => {
         let item;
         let amount = 0;
         let itemName = '';
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+        const ownsItem = (doc) => String(doc.patient?._id || doc.patient) === String(req.user._id);
 
         if (type === 'appointment') {
             item = await Appointment.findById(itemId).populate('doctor', 'fullName');
             if (!item) return res.status(404).json({ success: false, message: 'Appointment not found' });
+            if (!isAdmin && !ownsItem(item)) return res.status(403).json({ success: false, message: 'Not authorized to pay for this appointment' });
             amount = item.amount || 500;
             itemName = `Consultation with Dr. ${item.doctor.fullName}`;
         } else if (type === 'medicine_order') {
             item = await MedicineOrder.findById(itemId);
             if (!item) return res.status(404).json({ success: false, message: 'Order not found' });
+            if (!isAdmin && !ownsItem(item)) return res.status(403).json({ success: false, message: 'Not authorized to pay for this order' });
             // Calculate mock amount for medicines
             amount = item.items.reduce((sum, i) => sum + (i.quantity * 100), 0) + 50; // 100 per medicine + 50 delivery
             item.totalAmount = amount;
             await item.save();
             itemName = `Pharmacy Order #${item._id.toString().substring(0, 8).toUpperCase()}`;
+        } else if (type === 'chat') {
+            item = await Chat.findById(itemId);
+            if (!item) return res.status(404).json({ success: false, message: 'Chat not found' });
+            if (!isAdmin && !ownsItem(item)) return res.status(403).json({ success: false, message: 'Not authorized to pay for this chat' });
+            amount = item.amount || 100;
+            itemName = 'Chat Consultation';
+            await Chat.findByIdAndUpdate(itemId, { amount, mode });
         } else {
             return res.status(400).json({ success: false, message: 'Invalid payment type' });
         }
 
         // Return a simulated checkout URL
         const checkoutUrl = `/payment/checkout?type=${type}&id=${item._id}&amount=${amount}&name=${encodeURIComponent(itemName)}`;
-
-        // Persist amount and mode for chat payments
-        if (type === 'chat') {
-            await Chat.findByIdAndUpdate(itemId, { amount, mode });
-        }
         
         res.status(200).json({ success: true, data: { url: checkoutUrl } });
     } catch (error) {
@@ -55,15 +61,29 @@ export const createCheckoutSession = async (req, res, next) => {
 export const simulateWebhook = async (req, res, next) => {
     try {
         const { itemId, type } = req.body;
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+        const ownsItem = (doc) => String(doc.patient?._id || doc.patient) === String(req.user._id);
         
         let updatedItem;
         if (type === 'appointment') {
-            updatedItem = await Appointment.findByIdAndUpdate(itemId, { paymentStatus: 'paid', status: 'scheduled' }, { new: true });
+            const existing = await Appointment.findById(itemId);
+            if (existing && !isAdmin && !ownsItem(existing)) {
+                return res.status(403).json({ success: false, message: 'Not authorized to pay for this appointment' });
+            }
+            updatedItem = existing ? await Appointment.findByIdAndUpdate(itemId, { paymentStatus: 'paid', status: 'scheduled' }, { new: true }) : null;
         } else if (type === 'medicine_order') {
-            updatedItem = await MedicineOrder.findByIdAndUpdate(itemId, { paymentStatus: 'paid' }, { new: true });
+            const existing = await MedicineOrder.findById(itemId);
+            if (existing && !isAdmin && !ownsItem(existing)) {
+                return res.status(403).json({ success: false, message: 'Not authorized to pay for this order' });
+            }
+            updatedItem = existing ? await MedicineOrder.findByIdAndUpdate(itemId, { paymentStatus: 'paid' }, { new: true }) : null;
         } else if (type === 'chat') {
+            const existing = await Chat.findById(itemId);
+            if (existing && !isAdmin && !ownsItem(existing)) {
+                return res.status(403).json({ success: false, message: 'Not authorized to pay for this chat' });
+            }
             // Update chat payment status and store mode & amount (amount already part of chat)
-            updatedItem = await Chat.findByIdAndUpdate(itemId, { paymentStatus: 'paid' }, { new: true });
+            updatedItem = existing ? await Chat.findByIdAndUpdate(itemId, { paymentStatus: 'paid' }, { new: true }) : null;
             // Create notification for patient about payment
             const chat = await Chat.findById(itemId).populate('patient', 'fullName');
             if (chat && chat.patient) {
@@ -190,6 +210,10 @@ export const payForConsultation = async (req, res, next) => {
         if (chatId) {
             chat = await Chat.findById(chatId);
             if (chat) {
+                const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+                if (!isAdmin && String(chat.patient) !== String(req.user._id)) {
+                    return res.status(403).json({ success: false, message: 'Not authorized to pay for this chat' });
+                }
                 chat.paymentStatus = 'paid';
                 chat.status = 'active';
                 chat.amount = amount;

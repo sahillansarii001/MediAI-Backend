@@ -26,6 +26,13 @@ export const getAllUsers = async (req, res) => {
 export const addUser = async (req, res) => {
     try {
         const { password, mustChangePassword, ...userData } = req.body;
+        if (userData.email) userData.email = String(userData.email).toLowerCase();
+
+        const existing = await User.findOne({ email: userData.email });
+        if (existing) {
+            return res.status(400).json({ success: false, message: 'Email already registered' });
+        }
+
         const user = await User.create({ 
             ...userData, 
             password: password || 'password123', 
@@ -41,27 +48,57 @@ export const addUser = async (req, res) => {
             details: { email: user.email, fullName: user.fullName }
         });
 
-        res.status(201).json({ success: true, data: user });
+        const userObj = user.toObject();
+        delete userObj.password;
+        res.status(201).json({ success: true, data: userObj });
     } catch (error) {
         console.error('addUser error:', error.message);
+        if (error.name === 'ValidationError' || error.code === 11000) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: error.message });
     }
 };
 
+const EDITABLE_USER_FIELDS = new Set([
+    'fullName', 'email', 'phone', 'avatar', 'age', 'sex', 'bloodGroup', 'dob', 'address',
+    'allergies', 'currentMedications', 'previousDiseaseHistory', 'familyDiseaseHistory',
+    'documents', 'emergencyContact', 'location', 'consultationAccess',
+    'emergencyLocationEnabled', 'wearableSource', 'familyContact', 'region',
+    'hospitalName', 'hospitalContactNumber', 'hospitalMapLink', 'hospitalRegistrationNumber',
+    'organizationPan', 'hospitalRegistrationCertificate', 'legalEntityProof',
+    'authorizedRepGovId', 'authorizationProof', 'hospitalAddressProof', 'nabhCertificate',
+    'gstCertificate', 'isActive', 'isVerified', 'verificationStatus', 'mustChangePassword'
+]);
+
 export const editUser = async (req, res) => {
     try {
-        const { password, ...updateData } = req.body;
-        
+        const { password, accountStatus, ...raw } = req.body;
+        const updateData = {};
+        for (const [key, value] of Object.entries(raw)) {
+            if (EDITABLE_USER_FIELDS.has(key)) updateData[key] = value;
+        }
+        if (accountStatus !== undefined) {
+            updateData.isActive = accountStatus !== 'suspended';
+        }
+
         const user = await User.findById(req.params.id);
         if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-        // Update fields
-        Object.keys(updateData).forEach(key => {
-            user[key] = updateData[key];
-        });
+        if (updateData.email) {
+            const email = String(updateData.email).toLowerCase();
+            const existingUser = await User.findOne({ email, _id: { $ne: user._id } });
+            const existingDoctor = await Doctor.findOne({ email });
+            if (existingUser || existingDoctor) {
+                return res.status(400).json({ success: false, message: 'Email already in use' });
+            }
+            updateData.email = email;
+        }
 
-        // Update password if provided
-        if (password && password.trim() !== "") {
+        Object.assign(user, updateData);
+
+        // Update password if provided (hashed by the pre-save hook)
+        if (password && String(password).trim() !== "") {
             user.password = password;
         }
 
@@ -99,6 +136,9 @@ export const editUser = async (req, res) => {
         res.status(200).json({ success: true, data: userObj });
     } catch (error) {
         console.error('editUser error:', error.message);
+        if (error.name === 'ValidationError' || error.code === 11000) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: error.message });
     }
 };
@@ -133,7 +173,7 @@ export const toggleUserStatus = async (req, res) => {
             req.params.id,
             { $set: { isActive: !user.isActive } },
             { new: true, runValidators: false }
-        );
+        ).select('-password');
 
         await createAuditLog({
             action: 'USER_STATUS_TOGGLED',
@@ -301,8 +341,8 @@ export const verifyDoctor = async (req, res) => {
         // Create in-app notification (non-blocking)
         try {
             const notifData = status === 'approved'
-                ? { title: 'Account Approved', message: 'Your doctor account has been approved. You can now start accepting appointments.', type: 'account_approved' }
-                : { title: 'Account Verification Rejected', message: `Your account verification was rejected. Reason: ${rejectionReason || 'Not specified'}`, type: 'account_rejected' };
+                ? { title: 'Account Approved', message: 'Your doctor account has been approved. You can now start accepting appointments.', type: 'account_approved', route: '/doctor/dashboard' }
+                : { title: 'Account Verification Rejected', message: `Your account verification was rejected. Reason: ${rejectionReason || 'Not specified'}`, type: 'account_rejected', route: '/doctor/settings' };
 
             await Notification.create({ recipient: doctor._id, recipientModel: 'Doctor', ...notifData });
         } catch (notifError) {
@@ -316,33 +356,67 @@ export const verifyDoctor = async (req, res) => {
     }
 };
 
+const EDITABLE_DOCTOR_FIELDS = new Set([
+    'fullName', 'email', 'phone', 'specialization', 'licenseNumber', 'yearsOfExperience',
+    'hospitalName', 'clinicAddress', 'location', 'region', 'verificationStatus',
+    'rejectionReason', 'accountStatus', 'onlineStatus', 'dailyBreak', 'weeklyAvailability',
+    'degreeCertificate', 'governmentId', 'medicalLicenseProof', 'avatar'
+]);
+
 export const editDoctor = async (req, res) => {
     try {
-        const doctor = await Doctor.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: false }).select('-password');
+        const { password, ...raw } = req.body;
+        const updateData = {};
+        for (const [key, value] of Object.entries(raw)) {
+            if (EDITABLE_DOCTOR_FIELDS.has(key)) updateData[key] = value;
+        }
+
+        const doctor = await Doctor.findById(req.params.id);
+        if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' });
+
+        if (updateData.email) {
+            const email = String(updateData.email).toLowerCase();
+            const existingDoctor = await Doctor.findOne({ email, _id: { $ne: doctor._id } });
+            const existingUser = await User.findOne({ email });
+            if (existingDoctor || existingUser) {
+                return res.status(400).json({ success: false, message: 'Email already in use' });
+            }
+            updateData.email = email;
+        }
+
+        Object.assign(doctor, updateData);
+        if (password && String(password).trim() !== '') {
+            doctor.password = password;
+        }
+        await doctor.save();
+
+        const doctorObj = doctor.toObject();
+        delete doctorObj.password;
         
         const io = req.app.get('io');
-        if (io && doctor) {
-            io.to(`doctor_${doctor._id.toString()}`).emit('userProfileUpdated', doctor.toObject ? doctor.toObject() : doctor);
+        if (io) {
+            io.to(`doctor_${doctor._id.toString()}`).emit('userProfileUpdated', doctorObj);
         }
 
         try {
-            if (doctor) {
-                await Notification.create({
-                    recipient: doctor._id,
-                    recipientModel: 'Doctor',
-                    title: 'Profile Updated',
-                    message: 'Your profile details have been updated by an administrator.',
-                    type: 'general',
-                    route: '/doctor/settings'
-                });
-            }
+            await Notification.create({
+                recipient: doctor._id,
+                recipientModel: 'Doctor',
+                title: 'Profile Updated',
+                message: 'Your profile details have been updated by an administrator.',
+                type: 'general',
+                route: '/doctor/settings'
+            });
         } catch (e) {
             console.error('Failed to create notification', e);
         }
 
-        res.status(200).json({ success: true, data: doctor });
+        res.status(200).json({ success: true, data: doctorObj });
     } catch (error) {
         console.error('editDoctor error:', error.message);
+        if (error.name === 'ValidationError' || error.code === 11000) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: error.message });
     }
 };
@@ -353,6 +427,18 @@ export const deleteDoctor = async (req, res) => {
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
         console.error('deleteDoctor error:', error.message);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// --- Emergency history for one user ---
+export const getUserEmergencies = async (req, res) => {
+    try {
+        const emergencies = await EmergencyCase.find({ patient: req.params.id })
+            .sort({ createdAt: -1 });
+        res.status(200).json({ success: true, data: emergencies });
+    } catch (error) {
+        console.error('getUserEmergencies error:', error.message);
         res.status(500).json({ success: false, message: error.message });
     }
 };
@@ -558,6 +644,10 @@ export const getDashboardStats = async (req, res) => {
 // --- Update Emergency Status with Auditing ---
 export const updateEmergencyStatus = async (req, res) => {
     try {
+        const validStatuses = ['pending', 'assigned', 'dispatched', 'resolved'];
+        if (!validStatuses.includes(req.body.status)) {
+            return res.status(400).json({ success: false, message: 'Invalid status' });
+        }
         const emergency = await EmergencyCase.findByIdAndUpdate(
             req.params.id, 
             { status: req.body.status }, 

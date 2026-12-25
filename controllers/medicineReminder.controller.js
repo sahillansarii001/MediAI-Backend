@@ -30,14 +30,18 @@ export const getPatientReminders = async (req, res, next) => {
 
 export const updateReminder = async (req, res, next) => {
     try {
+        const existing = await MedicineReminder.findById(req.params.id);
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Reminder not found' });
+        }
+        if (String(existing.patient) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this reminder' });
+        }
         const reminder = await MedicineReminder.findByIdAndUpdate(
             req.params.id,
             req.body,
             { new: true, runValidators: true }
         );
-        if (!reminder) {
-            return res.status(404).json({ success: false, message: 'Reminder not found' });
-        }
 
         res.status(200).json({ success: true, data: reminder });
     } catch (error) {
@@ -47,10 +51,14 @@ export const updateReminder = async (req, res, next) => {
 
 export const deleteReminder = async (req, res, next) => {
     try {
-        const reminder = await MedicineReminder.findByIdAndDelete(req.params.id);
+        const reminder = await MedicineReminder.findById(req.params.id);
         if (!reminder) {
             return res.status(404).json({ success: false, message: 'Reminder not found' });
         }
+        if (String(reminder.patient) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to delete this reminder' });
+        }
+        await reminder.deleteOne();
 
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
@@ -61,14 +69,18 @@ export const deleteReminder = async (req, res, next) => {
 export const updateReminderStatus = async (req, res, next) => {
     try {
         const { status } = req.body;
+        const existing = await MedicineReminder.findById(req.params.id);
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Reminder not found' });
+        }
+        if (String(existing.patient) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this reminder' });
+        }
         const reminder = await MedicineReminder.findByIdAndUpdate(
             req.params.id,
             { status },
-            { new: true }
+            { new: true, runValidators: true }
         );
-        if (!reminder) {
-            return res.status(404).json({ success: false, message: 'Reminder not found' });
-        }
 
         res.status(200).json({ success: true, data: reminder });
     } catch (error) {

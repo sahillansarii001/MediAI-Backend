@@ -16,6 +16,10 @@ export const createChat = async (req, res, next) => {
         const appointment = await Appointment.findById(appointmentId);
         if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found' });
 
+        if (req.user.role === 'patient' && String(appointment.patient) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to create a chat for this appointment' });
+        }
+
         // Ensure patient has paid for chat consultation
         if (!req.user.consultationAccess?.chat) {
             return res.status(403).json({ success: false, message: 'Please pay for chat consultation first' });
@@ -57,6 +61,14 @@ export const sendMessage = async (req, res, next) => {
 
         const chat = await Chat.findById(req.params.id);
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });
+
+        const senderId = String(req.user._id);
+        const isParticipant = req.user.role === 'doctor'
+            ? String(chat.doctor) === senderId
+            : String(chat.patient) === senderId;
+        if (!isParticipant) {
+            return res.status(403).json({ success: false, message: 'Not authorized to message this chat' });
+        }
 
         if (chat.status === 'ended') {
             return res.status(400).json({ success: false, message: 'Chat has ended' });
@@ -141,6 +153,14 @@ export const getChat = async (req, res, next) => {
 
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });
 
+        const viewerId = String(req.user._id);
+        const patientId = String(chat.patient?._id || chat.patient);
+        const doctorId = String(chat.doctor?._id || chat.doctor);
+        const canView = req.user.role === 'doctor' ? doctorId === viewerId : patientId === viewerId;
+        if (!canView) {
+            return res.status(403).json({ success: false, message: 'Not authorized to view this chat' });
+        }
+
         // Mark incoming messages from the other user as 'seen'
         const currentModel = req.user.role === 'doctor' ? 'Doctor' : 'User';
         let hasSeenUpdates = false;
@@ -187,6 +207,14 @@ export const endConsultation = async (req, res, next) => {
     try {
         const chat = await Chat.findById(req.params.id);
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });
+
+        const enderId = String(req.user._id);
+        const canEnd = req.user.role === 'doctor'
+            ? String(chat.doctor) === enderId
+            : String(chat.patient) === enderId;
+        if (!canEnd) {
+            return res.status(403).json({ success: false, message: 'Not authorized to end this consultation' });
+        }
 
         chat.status = 'ended';
 
@@ -601,6 +629,14 @@ export const deleteMessage = async (req, res, next) => {
         const chat = await Chat.findById(chatId);
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });
 
+        const deleterId = String(req.user._id);
+        const canDelete = req.user.role === 'doctor'
+            ? String(chat.doctor) === deleterId
+            : String(chat.patient) === deleterId;
+        if (!canDelete) {
+            return res.status(403).json({ success: false, message: 'Not authorized to delete messages in this chat' });
+        }
+
         if (isNaN(idx) || idx < 0 || idx >= chat.messages.length) {
             return res.status(400).json({ success: false, message: 'Invalid message index' });
         }
@@ -608,6 +644,11 @@ export const deleteMessage = async (req, res, next) => {
         // Remove the message at the given index
         chat.messages.splice(idx, 1);
         await chat.save();
+
+        const io = req.app.get('io');
+        if (io) {
+            io.to(`chat_${chatId}`).emit('messageDeleted', { chatId, index: idx });
+        }
 
         res.status(200).json({ success: true, data: chat });
     } catch (error) {

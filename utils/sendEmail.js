@@ -14,6 +14,10 @@ const sendEmail = async (options) => {
     !process.env.GOOGLE_OAUTH_CLIENT_SECRET || 
     !process.env.GOOGLE_OAUTH_REFRESH_TOKEN
   ) {
+    if (process.env.NODE_ENV === 'production') {
+      console.log(`[Email] Google OAuth2 is not configured. Email to ${email} was skipped.`);
+      return;
+    }
     console.log('--- EMAIL MOCK (Google OAuth2 not fully configured) ---');
     console.log(`To: ${email}`);
     console.log(`Subject: ${subject}`);

@@ -500,7 +500,7 @@ export const getAllAppointments = async (req, res) => {
 export const getAllSupportTickets = async (req, res) => {
     try {
         const tickets = await SupportTicket.find()
-            .populate('user', 'fullName email role')
+            .populate('createdBy', 'fullName email role')
             .sort({ createdAt: -1 });
         res.status(200).json({ success: true, data: tickets });
     } catch (error) {

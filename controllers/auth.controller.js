@@ -8,6 +8,7 @@ import {
 } from "../utils/generateToken.js";
 import crypto from "crypto";
 import sendEmail from "../utils/sendEmail.js";
+import { isLoginLocked, recordLoginFailure, clearLoginFailures } from "../middleware/rateLimiter.middleware.js";
 import Notification from "../models/Notification.js";
 import { getFaceEmbedding } from "../services/faceRecognition.service.js";
 import { encryptData } from "../utils/encryption.js";
@@ -732,6 +733,14 @@ export const login = async (req, res, next) => {
         .json({ success: false, message: "Please provide email and password" });
     }
 
+    const loginKey = email;
+    if (isLoginLocked(loginKey)) {
+      return res.status(429).json({
+        success: false,
+        message: "Too many failed login attempts. Please try again in 15 minutes.",
+      });
+    }
+
     let user = null;
     let isDoctor = false;
 
@@ -783,6 +792,7 @@ export const login = async (req, res, next) => {
 
     if (!user) {
       console.log("[Login] User not found or role mismatch");
+      recordLoginFailure(loginKey);
       return res
         .status(401)
         .json({ success: false, message: "Invalid credentials" });
@@ -792,10 +802,12 @@ export const login = async (req, res, next) => {
     const isMatch = await user.matchPassword(password);
     if (!isMatch) {
       console.log("[Login] Password mismatch");
+      recordLoginFailure(loginKey);
       return res
         .status(401)
         .json({ success: false, message: "Invalid credentials" });
     }
+    clearLoginFailures(loginKey);
 
     // Removed admin access code check to allow simple credential login
 
@@ -812,7 +824,7 @@ export const login = async (req, res, next) => {
         .json({ success: false, message: "Account is suspended" });
     }
 
-    if (user.isVerified === false && user.role !== "admin") {
+    if (user.isVerified === false) {
       console.log("[Login] Account not verified");
       // Check if it's an approved doctor (or pending)
       const isApprovedDoctor =
@@ -892,15 +904,21 @@ export const forgotPassword = async (req, res, next) => {
 
     await user.save({ validateBeforeSave: false });
 
-    // Mock email sending
-    console.log(`[FORGOT PASSWORD] Token for ${email}: ${resetToken}`);
+    const isProduction = process.env.NODE_ENV === "production";
+    if (!isProduction) {
+      console.log(`[FORGOT PASSWORD] Token for ${email}: ${resetToken}`);
+    }
 
-    res.status(200).json({
+    const response = {
       success: true,
-      message:
-        "Password reset token generated. Check console for token (Mock).",
-      token: resetToken, // In production, don't send this back. Send via email.
-    });
+      message: isProduction
+        ? "If the email exists, a password reset link has been sent."
+        : "Password reset token generated (development mode only).",
+    };
+    if (!isProduction) {
+      response.token = resetToken;
+    }
+    res.status(200).json(response);
   } catch (error) {
     next(error);
   }
@@ -959,9 +977,9 @@ export const changePassword = async (req, res, next) => {
 
     let user;
     if (req.user.role === "doctor") {
-      user = await Doctor.findById(req.user.id).select("+password");
+      user = await Doctor.findById(req.user._id).select("+password");
     } else {
-      user = await User.findById(req.user.id).select("+password");
+      user = await User.findById(req.user._id).select("+password");
     }
 
     if (!user) {

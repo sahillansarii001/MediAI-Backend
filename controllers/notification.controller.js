@@ -17,7 +17,15 @@ export const getNotifications = async (req, res, next) => {
 // @access  Private
 export const markAsRead = async (req, res, next) => {
     try {
-        const notification = await Notification.findByIdAndUpdate(req.params.id, { isRead: true }, { new: true });
+        const notification = await Notification.findById(req.params.id);
+        if (!notification) {
+            return res.status(404).json({ success: false, message: 'Notification not found' });
+        }
+        if (String(notification.recipient) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this notification' });
+        }
+        notification.isRead = true;
+        await notification.save();
         res.status(200).json({ success: true, data: notification });
     } catch (error) {
         next(error);
@@ -41,7 +49,14 @@ export const markAllAsRead = async (req, res, next) => {
 // @access  Private
 export const deleteNotification = async (req, res, next) => {
     try {
-        await Notification.findByIdAndDelete(req.params.id);
+        const notification = await Notification.findById(req.params.id);
+        if (!notification) {
+            return res.status(404).json({ success: false, message: 'Notification not found' });
+        }
+        if (String(notification.recipient) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to delete this notification' });
+        }
+        await notification.deleteOne();
         res.status(200).json({ success: true, message: 'Notification deleted' });
     } catch (error) {
         next(error);

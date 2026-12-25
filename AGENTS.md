@@ -69,7 +69,7 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - `controllers/appointment.controller.js`: Appointment creation, availability/break checks, listing, rescheduling, approval, cancellation, deletion, and doctor patient views.
 - `controllers/auth.controller.js`: Registration (patient/doctor/hospital), OTP verify/resend, login, token refresh, `getMe`, password reset/change, profile/avatar/emergency profile, doctor re-verification.
 - `controllers/chat.controller.js`: Consultation chat creation/requests, doctor acceptance, messaging, seen flags, follow-ups, delete, and end-consultation draft report.
-- `controllers/doctor.controller.js`: Public approved doctor list, specialization normalization, doctor lookup, and doctor dashboard stats.
+- `controllers/doctor.controller.js`: Public approved doctor list, specialization normalization, doctor lookup, doctor transactions, and doctor dashboard stats.
 - `controllers/emergency.controller.js`: Guest and patient SOS creation, nearest-doctor lookup, listing, and status updates.
 - `controllers/emergencyScan.controller.js`: Emergency face scan matching, role-tiered responses, and `ScanAuditLog` writes.
 - `controllers/healthVitals.controller.js`: Record and fetch patient vitals (latest and history).
@@ -84,7 +84,7 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - `controllers/superAdmin.controller.js`: Admin CRUD, hospital/doctor verification, emergency dispatch control, analytics, support ticket listing, and platform settings.
 - `controllers/supportTicket.controller.js`: Ticket creation, ownership-checked deletion, admin listing, status updates, and replies.
 - `controllers/symptomChecker.controller.js`: Multi-turn AI symptom assessment and triage with Gemini/Groq failover.
-- `controllers/upload.controller.js`: Cloudinary upload handlers (`uploadMedia`, `uploadSymptomImage`).
+- `controllers/upload.controller.js`: Upload handlers (`uploadMedia`, `uploadSymptomImage`) with Cloudinary or local `/uploads` fallback.
 
 ### `face-models/`
 - `face-models/face_landmark_68_model-shard1`: Binary weights for 68-point facial landmark detection.
@@ -104,7 +104,7 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 ### `middleware/`
 - `middleware/auth.middleware.js`: Verifies JWT bearer token and attaches `req.user` / `req.doctor`.
 - `middleware/error.middleware.js`: Express JSON error formatter.
-- `middleware/rateLimiter.middleware.js`: Rate limiter protecting guest SOS submissions by phone/IP.
+- `middleware/rateLimiter.middleware.js`: Guest SOS limiter, login lockout helpers, and route rate limiters for OTP/reset endpoints.
 - `middleware/role.middleware.js`: `authorize(...roles)` RBAC middleware.
 - `middleware/upload.middleware.js`: Multer disk upload config writing to `uploads/`.
 
@@ -145,6 +145,7 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - `routes/report.routes.js`: `/api/reports/*` endpoints.
 - `routes/superAdmin.routes.js`: `/api/super-admin/*` endpoints.
 - `routes/supportTicket.routes.js`: `/api/support-tickets/*` endpoints.
+- `routes/upload.routes.js`: Authenticated `POST /api/uploads` endpoint for patient record media.
 
 ### `scripts/`
 - `scripts/download-face-models.js`: Downloads pretrained `face-api.js` weights into `face-models/`.
@@ -154,7 +155,7 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - `services/faceRecognition.service.js`: Loads `face-models/`, extracts 128-d embeddings, and calculates cosine similarity.
 
 ### `sockets/`
-- `sockets/socketServer.js`: Socket.IO initialization, room joins, WebRTC signaling, typing indicators, and personal-room call routing.
+- `sockets/socketServer.js`: Socket.IO initialization with JWT auth, role/ownership-checked room joins and signaling targets, WebRTC signaling, typing indicators, and personal-room call routing.
 
 ### `tests/`
 - `tests/api.test.js`: End-to-end API, MongoDB (`mediai_test`), and Socket.IO test suite.

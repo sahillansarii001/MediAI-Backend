@@ -13,7 +13,7 @@ export const getAllMedicines = async (req, res) => {
 };
 
 // Add new medicine
-export const addMedicine = async (req, res) => {
+export const addMedicine = async (req, res, next) => {
     try {
         const medicine = await MedicineStock.create({ ...req.body, addedBy: req.user._id });
         const populated = await MedicineStock.findById(medicine._id).populate('addedBy', 'fullName email');
@@ -26,12 +26,12 @@ export const addMedicine = async (req, res) => {
 
         res.status(201).json({ success: true, data: populated });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        next(error);
     }
 };
 
 // Update medicine (price, quantity, details)
-export const updateMedicine = async (req, res) => {
+export const updateMedicine = async (req, res, next) => {
     try {
         const medicine = await MedicineStock.findByIdAndUpdate(
             req.params.id, req.body, { new: true, runValidators: true }
@@ -47,7 +47,7 @@ export const updateMedicine = async (req, res) => {
 
         res.status(200).json({ success: true, data: medicine });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        next(error);
     }
 };
 

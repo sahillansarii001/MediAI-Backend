@@ -96,9 +96,20 @@ export const editReport = async (req, res, next) => {
 export const updateReportStatus = async (req, res, next) => {
     try {
         const { status } = req.body; // 'Approved' or 'Sent to Patient'
-        
-        const report = await Report.findByIdAndUpdate(req.params.id, { status }, { new: true });
-        if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
+        const allowedStatuses = ['Draft by AI', 'Under Doctor Review', 'Edited', 'Approved', 'Sent to Patient'];
+        if (!allowedStatuses.includes(status)) {
+            return res.status(400).json({ success: false, message: 'Invalid report status' });
+        }
+
+        const existing = await Report.findById(req.params.id);
+        if (!existing) return res.status(404).json({ success: false, message: 'Report not found' });
+        if (String(existing.doctor) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this report' });
+        }
+
+        existing.status = status;
+        await existing.save();
+        const report = existing;
         
         res.status(200).json({ success: true, data: report });
 
@@ -111,6 +122,20 @@ export const updateReportStatus = async (req, res, next) => {
                 type: 'report_ready',
                 route: '/patient/reports'
             });
+
+            const io = req.app.get('io');
+            if (io) {
+                const payload = {
+                    reportId: report._id,
+                    chatId: report.chatId,
+                    title: report.title,
+                    status: report.status
+                };
+                io.to(`patient_${report.patient}`).emit('reportReady', payload);
+                if (report.chatId) {
+                    io.to(`chat_${report.chatId}`).emit('reportReady', payload);
+                }
+            }
         }
     } catch (error) {
         next(error);
@@ -124,6 +149,12 @@ export const deleteReport = async (req, res, next) => {
     try {
         const report = await Report.findById(req.params.id);
         if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
+
+        const isOwnerDoctor = req.user.role === 'doctor' && String(report.doctor) === String(req.user._id);
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+        if (!isOwnerDoctor && !isAdmin) {
+            return res.status(403).json({ success: false, message: 'Not authorized to delete this report' });
+        }
         
         await report.deleteOne();
         res.status(200).json({ success: true, data: {} });
@@ -167,11 +198,17 @@ export const uploadFile = async (req, res, next) => {
         if (!req.file) {
             return res.status(400).json({ success: false, message: 'No file uploaded' });
         }
-        const result = await cloudinary.uploader.upload(req.file.path, { folder: 'reports' });
-        try { fs.unlinkSync(req.file.path); } catch (_) {}
-        report.reportUploads.push(result.secure_url);
+        let fileUrl;
+        if (process.env.CLOUDINARY_CLOUD_NAME) {
+            const result = await cloudinary.uploader.upload(req.file.path, { folder: 'reports' });
+            try { fs.unlinkSync(req.file.path); } catch (_) {}
+            fileUrl = result.secure_url;
+        } else {
+            fileUrl = `/uploads/${req.file.filename}`;
+        }
+        report.reportUploads.push(fileUrl);
         await report.save();
-        res.status(200).json({ success: true, url: result.secure_url });
+        res.status(200).json({ success: true, url: fileUrl });
     } catch (error) {
         next(error);
     }

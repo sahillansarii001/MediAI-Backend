@@ -1,5 +1,7 @@
+import mongoose from 'mongoose';
 import Doctor from '../models/Doctor.js';
 import Chat from '../models/Chat.js';
+import Transaction from '../models/Transaction.js';
 import { computeDoctorStatus } from '../utils/doctorStatus.js';
 
 const normalizeSpecialization = (spec) => {
@@ -65,6 +67,9 @@ export const getApprovedDoctors = async (req, res, next) => {
 // @access  Public
 export const getDoctor = async (req, res, next) => {
     try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ success: false, message: 'Doctor not found' });
+        }
         const doctor = await Doctor.findById(req.params.id).select('-password');
         if (!doctor) {
             return res.status(404).json({ success: false, message: 'Doctor not found' });
@@ -78,6 +83,20 @@ export const getDoctor = async (req, res, next) => {
     } catch (error) {
         console.error('getDoctor error:', error.message);
         res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// @desc    Get transactions for the logged-in doctor
+// @route   GET /api/doctors/transactions
+// @access  Private (Doctor)
+export const getDoctorTransactions = async (req, res, next) => {
+    try {
+        const transactions = await Transaction.find({ doctor: req.user._id })
+            .populate('patient', 'fullName email')
+            .sort({ createdAt: -1 });
+        res.status(200).json({ success: true, data: transactions });
+    } catch (error) {
+        next(error);
     }
 };
 

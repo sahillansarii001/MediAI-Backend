@@ -30,6 +30,7 @@ import supportTicketRoutes from './routes/supportTicket.routes.js';
 import healthVitalsRoutes from './routes/healthVitals.routes.js';
 import patientActivityRoutes from './routes/patientActivity.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
+import uploadRoutes from './routes/upload.routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -79,6 +80,7 @@ app.use('/api/support-tickets', supportTicketRoutes);
 app.use('/api/patient/vitals', healthVitalsRoutes);
 app.use('/api/patient/activity', patientActivityRoutes);
 app.use('/api/payment', paymentRoutes);
+app.use('/api/uploads', uploadRoutes);
 
 app.get('/', (_req, res) => {
     res.status(200).json({ message: 'Medi AI Backend is running successfully!' });

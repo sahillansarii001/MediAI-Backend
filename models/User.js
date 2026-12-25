@@ -95,5 +95,12 @@ userSchema.methods.matchPassword = async function (enteredPassword) {
     return await bcrypt.compare(enteredPassword, this.password);
 };
 
+// Account status alias used by admin and super-admin user pages
+userSchema.virtual('accountStatus').get(function () {
+    return this.isActive === false ? 'suspended' : 'active';
+});
+userSchema.set('toJSON', { virtuals: true });
+userSchema.set('toObject', { virtuals: true });
+
 const User = mongoose.model('User', userSchema);
 export default User;

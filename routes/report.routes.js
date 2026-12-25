@@ -20,5 +20,6 @@ router.route('/:id')
     .delete(deleteReport);
 
 router.put('/:id/status', authorize('doctor'), updateReportStatus);
+router.post('/:id/upload', authorize('doctor'), upload.single('file'), uploadFile);
 
 export default router;

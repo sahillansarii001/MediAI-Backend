@@ -19,8 +19,20 @@ export const createAppointment = async (req, res, next) => {
             return res.status(404).json({ success: false, message: 'Doctor not found' });
         }
 
+        if (!date || !time || !/^\d{2}:\d{2}$/.test(String(time))) {
+            return res.status(400).json({ success: false, message: 'Valid date and time (HH:mm) are required' });
+        }
+
         const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
         const appointmentDate = new Date(date);
+        if (isNaN(appointmentDate.getTime())) {
+            return res.status(400).json({ success: false, message: 'Invalid appointment date' });
+        }
+        const appointmentDayKey = appointmentDate.toISOString().split('T')[0];
+        const appointmentDateTime = new Date(`${appointmentDayKey}T${time}:00`);
+        if (appointmentDateTime < new Date()) {
+            return res.status(400).json({ success: false, message: 'Cannot book an appointment in the past' });
+        }
         const requestedDayName = weekdays[appointmentDate.getDay()]; // e.g. "Wednesday"
 
         const dayAvailability = doc.weeklyAvailability?.find(d => d.day === requestedDayName);
@@ -67,13 +79,31 @@ export const createAppointment = async (req, res, next) => {
             const breakStart = doc.dailyBreak.startTime; // format "HH:mm"
             const breakEnd = doc.dailyBreak.endTime; // format "HH:mm"
             
-            // Basic string comparison works for HH:mm format
-            if (requestedTime >= breakStart && requestedTime < breakEnd) {
+            // Handles both same-day and overnight breaks
+            const inBreak = breakStart <= breakEnd
+                ? (requestedTime >= breakStart && requestedTime < breakEnd)
+                : (requestedTime >= breakStart || requestedTime < breakEnd);
+            if (inBreak) {
                 return res.status(400).json({
                     success: false,
                     message: `Doctor is on break between ${breakStart} and ${breakEnd}. Please select another time.`
                 });
             }
+        }
+
+        // Prevent double booking of the same doctor, date and time
+        const dayStart = new Date(appointmentDate);
+        dayStart.setUTCHours(0, 0, 0, 0);
+        const dayEnd = new Date(dayStart);
+        dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+        const conflict = await Appointment.findOne({
+            doctor,
+            time,
+            date: { $gte: dayStart, $lt: dayEnd },
+            status: { $ne: 'cancelled' }
+        });
+        if (conflict) {
+            return res.status(400).json({ success: false, message: 'Doctor already has an appointment at this date and time' });
         }
         
         const appointment = await Appointment.create({
@@ -221,6 +251,20 @@ export const updateAppointment = async (req, res, next) => {
             .populate('patient', 'fullName email')
             .populate('doctor', 'fullName email');
         if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found' });
+
+        // Only the patient, the doctor, or an admin can change this appointment
+        const ownerPatientId = String(appointment.patient._id || appointment.patient);
+        const ownerDoctorId = String(appointment.doctor._id || appointment.doctor);
+        const currentUserId = String(req.user._id);
+        if (req.user.role === 'patient' && ownerPatientId !== currentUserId) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this appointment' });
+        }
+        if (req.user.role === 'doctor' && ownerDoctorId !== currentUserId) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this appointment' });
+        }
+        if (!['patient', 'doctor', 'admin', 'super_admin'].includes(req.user.role)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to update this appointment' });
+        }
         
         const oldDate = appointment.date;
         const oldTime = appointment.time;
@@ -228,10 +272,38 @@ export const updateAppointment = async (req, res, next) => {
 
         // Determine transitions based on who is updating and what they are updating
         let updatedData = { ...req.body };
+        delete updatedData.patient;
+        delete updatedData.doctor;
 
         const isDateOrTimeChanged = 
             (req.body.date && new Date(req.body.date).getTime() !== new Date(oldDate).getTime()) ||
             (req.body.time && req.body.time !== oldTime);
+
+        if (isDateOrTimeChanged) {
+            const newDate = req.body.date ? new Date(req.body.date) : new Date(oldDate);
+            const newTime = req.body.time || oldTime;
+            if (isNaN(newDate.getTime()) || !/^\d{2}:\d{2}$/.test(String(newTime))) {
+                return res.status(400).json({ success: false, message: 'Valid date and time (HH:mm) are required' });
+            }
+            const newDayKey = newDate.toISOString().split('T')[0];
+            if (new Date(`${newDayKey}T${newTime}:00`) < new Date()) {
+                return res.status(400).json({ success: false, message: 'Cannot reschedule an appointment in the past' });
+            }
+            const dayStart = new Date(newDate);
+            dayStart.setUTCHours(0, 0, 0, 0);
+            const dayEnd = new Date(dayStart);
+            dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
+            const conflict = await Appointment.findOne({
+                _id: { $ne: appointment._id },
+                doctor: ownerDoctorId,
+                time: newTime,
+                date: { $gte: dayStart, $lt: dayEnd },
+                status: { $ne: 'cancelled' }
+            });
+            if (conflict) {
+                return res.status(400).json({ success: false, message: 'Doctor already has an appointment at this date and time' });
+            }
+        }
 
         if (isDateOrTimeChanged) {
             if (req.user.role === 'doctor') {
@@ -364,6 +436,14 @@ export const updateAppointment = async (req, res, next) => {
                     appointmentId: appointment._id,
                     message: `Your appointment has been cancelled.`
                 });
+                const adminPayload = {
+                    appointmentId: appointment._id,
+                    patientName: appointment.patient?.fullName || 'Patient',
+                    doctorName: appointment.doctor?.fullName || 'Doctor',
+                    message: `Appointment cancelled: ${appointment.patient?.fullName || 'Patient'} with Dr. ${appointment.doctor?.fullName || 'Doctor'}`
+                };
+                io.to('admin').emit('appointmentCancelledAdmin', adminPayload);
+                io.to('admin_room').emit('appointmentCancelledAdmin', adminPayload);
             }
         }
 
@@ -380,6 +460,18 @@ export const deleteAppointment = async (req, res, next) => {
     try {
         const appointment = await Appointment.findById(req.params.id).populate('patient', 'fullName email');
         if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found' });
+
+        // Only the patient, the doctor, or an admin can delete this appointment
+        const currentUserId = String(req.user._id);
+        if (req.user.role === 'patient' && String(appointment.patient._id || appointment.patient) !== currentUserId) {
+            return res.status(403).json({ success: false, message: 'Not authorized to delete this appointment' });
+        }
+        if (req.user.role === 'doctor' && String(appointment.doctor) !== currentUserId) {
+            return res.status(403).json({ success: false, message: 'Not authorized to delete this appointment' });
+        }
+        if (!['patient', 'doctor', 'admin', 'super_admin'].includes(req.user.role)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to delete this appointment' });
+        }
         
         // Notify patient before deleting
         if (appointment.patient && appointment.patient.email && (req.user.role === 'doctor' || req.user.role === 'admin')) {
@@ -410,6 +502,22 @@ export const deleteAppointment = async (req, res, next) => {
         }
 
         await appointment.deleteOne();
+
+        const io = req.app.get('io');
+        if (io) {
+            const adminPayload = {
+                appointmentId: appointment._id,
+                patientName: appointment.patient?.fullName || 'Patient',
+                message: `Appointment deleted: ${appointment.patient?.fullName || 'Patient'}`
+            };
+            io.to('admin').emit('appointmentCancelledAdmin', adminPayload);
+            io.to('admin_room').emit('appointmentCancelledAdmin', adminPayload);
+            io.to(`patient_${appointment.patient._id || appointment.patient}`).emit('appointmentCancelled', {
+                appointmentId: appointment._id,
+                message: 'Your appointment has been cancelled.'
+            });
+        }
+
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
         next(error);

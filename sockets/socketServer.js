@@ -1,5 +1,9 @@
 import { Server } from 'socket.io';
+import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import Chat from '../models/Chat.js';
+import User from '../models/User.js';
+import Doctor from '../models/Doctor.js';
 
 const getAllowedOrigins = () =>
     [
@@ -10,6 +14,15 @@ const getAllowedOrigins = () =>
         process.env.FRONTEND_URL
     ].filter(Boolean);
 
+const extractToken = (socket) => {
+    const authToken = socket.handshake.auth?.token;
+    if (authToken) return String(authToken).replace(/^Bearer\s+/i, '');
+    const bearer = socket.handshake.headers?.authorization;
+    if (bearer && bearer.startsWith('Bearer ')) return bearer.split(' ')[1];
+    if (socket.handshake.query?.token) return String(socket.handshake.query.token);
+    return null;
+};
+
 export function initSocketServer(httpServer) {
     const io = new Server(httpServer, {
         cors: {
@@ -19,71 +32,165 @@ export function initSocketServer(httpServer) {
         }
     });
 
-    io.on('connection', (socket) => {
-        console.log(`[Socket] Client connected: ${socket.id}`);
+    // Every socket must prove its identity with a valid JWT access token.
+    io.use(async (socket, next) => {
+        try {
+            const token = extractToken(socket);
+            if (!token) return next(new Error('Not authorized, no token'));
+            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            if (decoded.isRefreshToken) return next(new Error('Not authorized, wrong token type'));
 
-        socket.on('joinRoom', (room) => {
-            socket.join(room);
-            console.log(`[Socket] Client joined room: ${room}`);
+            const Model = decoded.role === 'doctor' ? Doctor : User;
+            const account = await Model.findById(decoded.id).select('-password');
+            if (!account) return next(new Error('Not authorized, user not found'));
+
+            const accountStatus = decoded.role === 'doctor'
+                ? account.accountStatus
+                : (account.isActive ? 'active' : 'suspended');
+            if (accountStatus === 'suspended') {
+                return next(new Error('Account is suspended'));
+            }
+
+            const role = decoded.role === 'doctor' ? 'doctor' : account.role;
+            socket.user = {
+                _id: String(account._id),
+                role,
+                email: account.email,
+                fullName: account.fullName
+            };
+            next();
+        } catch (error) {
+            next(new Error('Not authorized, token failed'));
+        }
+    });
+
+    const canAccessRoom = async (user, room) => {
+        if (!user || typeof room !== 'string' || !room) return false;
+
+        if (room === 'super_admin') {
+            return user.role === 'super_admin';
+        }
+        if (room === 'admin' || room === 'admin_room') {
+            return user.role === 'admin' || user.role === 'super_admin';
+        }
+        if (room.startsWith('patient_')) {
+            return user.role === 'patient' && room === `patient_${user._id}`;
+        }
+        if (room.startsWith('doctor_')) {
+            return user.role === 'doctor' && room === `doctor_${user._id}`;
+        }
+        if (room.startsWith('admin_')) {
+            return (user.role === 'admin' || user.role === 'super_admin') && room === `admin_${user._id}`;
+        }
+        if (room.startsWith('chat_')) {
+            const chatId = room.slice('chat_'.length);
+            if (!mongoose.Types.ObjectId.isValid(chatId)) return false;
+            const chat = await Chat.findById(chatId).select('patient doctor');
+            if (!chat) return false;
+            return user.role === 'doctor'
+                ? String(chat.doctor) === user._id
+                : String(chat.patient) === user._id;
+        }
+        return false;
+    };
+
+    const isAllowedTarget = async (user, target) => {
+        if (!target || typeof target !== 'string') return false;
+        // A connected socket id is allowed for direct signaling.
+        if (io.sockets.sockets.has(target)) return true;
+        return canAccessRoom(user, target);
+    };
+
+    io.on('connection', (socket) => {
+        console.log(`[Socket] Client connected: ${socket.id} (${socket.user.role})`);
+
+        socket.on('joinRoom', async (room) => {
+            try {
+                const allowed = await canAccessRoom(socket.user, room);
+                if (!allowed) {
+                    socket.emit('joinRoomDenied', { room });
+                    console.warn(`[Socket] Denied room join: ${socket.id} -> ${room}`);
+                    return;
+                }
+                socket.join(room);
+                console.log(`[Socket] Client joined room: ${room}`);
+            } catch (error) {
+                console.error('[Socket] joinRoom error:', error.message);
+            }
         });
 
         socket.on('callUser', async (callData) => {
-            console.log(`[Socket] Call from ${callData.from} to room ${callData.roomToCall}`);
-            const incomingCallPayload = {
-                signal: callData.signalData,
-                from: callData.from,
-                name: callData.name,
-                isVideo: callData.isVideo,
-                callerModel: callData.callerModel,
-                callerId: callData.callerId,
-                chatId: callData.chatId
-            };
-            socket.to(callData.roomToCall).emit('callUser', incomingCallPayload);
-
-            // Mirror to the recipient's personal room so calls ring outside the chat page.
             try {
-                const chat = await Chat.findById(callData.chatId);
+                if (!callData?.chatId || !mongoose.Types.ObjectId.isValid(callData.chatId)) return;
+                const chat = await Chat.findById(callData.chatId).select('patient doctor');
                 if (!chat) return;
 
+                const isParticipant = socket.user.role === 'doctor'
+                    ? String(chat.doctor) === socket.user._id
+                    : String(chat.patient) === socket.user._id;
+                if (!isParticipant) return;
+
+                console.log(`[Socket] Call from ${callData.from} to room ${callData.roomToCall}`);
+                const incomingCallPayload = {
+                    signal: callData.signalData,
+                    from: callData.from,
+                    name: callData.name,
+                    isVideo: callData.isVideo,
+                    callerModel: callData.callerModel,
+                    callerId: callData.callerId,
+                    chatId: callData.chatId
+                };
+
+                if (await isAllowedTarget(socket.user, callData.roomToCall)) {
+                    socket.to(callData.roomToCall).emit('callUser', incomingCallPayload);
+                }
+
+                // Mirror to the recipient's personal room so calls ring outside the chat page.
                 if (callData.callerModel === 'User') {
                     socket.to(`doctor_${chat.doctor}`).emit('callUser', incomingCallPayload);
                 } else if (callData.callerModel === 'Doctor') {
                     socket.to(`patient_${chat.patient}`).emit('callUser', incomingCallPayload);
                 }
             } catch (error) {
-                console.error('[Socket] Failed to resolve chat for call routing:', error.message);
+                console.error('[Socket] Failed to handle callUser:', error.message);
             }
         });
 
-        socket.on('answerCall', (answerData) => {
+        socket.on('answerCall', async (answerData) => {
+            if (!(await isAllowedTarget(socket.user, answerData?.to))) return;
             socket.to(answerData.to).emit('callAccepted', answerData.signal);
             if (answerData.callerSocketId) {
                 socket.to(answerData.callerSocketId).emit('callAccepted', answerData.signal);
             }
         });
 
-        socket.on('rejectCall', (payload) => {
+        socket.on('rejectCall', async (payload) => {
+            if (!(await isAllowedTarget(socket.user, payload?.to))) return;
             socket.to(payload.to).emit('callRejected');
         });
 
-        socket.on('iceCandidate', (payload) => {
+        socket.on('iceCandidate', async (payload) => {
+            if (!(await isAllowedTarget(socket.user, payload?.to))) return;
             socket.to(payload.to).emit('iceCandidate', payload.candidate);
         });
 
-        socket.on('endCall', (payload) => {
+        socket.on('endCall', async (payload) => {
+            if (!(await isAllowedTarget(socket.user, payload?.to))) return;
             socket.to(payload.to).emit('callEnded');
         });
 
-        socket.on('typing', (payload) => {
-            if (payload?.chatId) {
-                socket.to(`chat_${payload.chatId}`).emit('typing', payload);
-            }
+        socket.on('typing', async (payload) => {
+            if (!payload?.chatId) return;
+            const room = `chat_${payload.chatId}`;
+            if (!(await canAccessRoom(socket.user, room))) return;
+            socket.to(room).emit('typing', payload);
         });
 
-        socket.on('stopTyping', (payload) => {
-            if (payload?.chatId) {
-                socket.to(`chat_${payload.chatId}`).emit('stopTyping', payload);
-            }
+        socket.on('stopTyping', async (payload) => {
+            if (!payload?.chatId) return;
+            const room = `chat_${payload.chatId}`;
+            if (!(await canAccessRoom(socket.user, room))) return;
+            socket.to(room).emit('stopTyping', payload);
         });
 
         socket.on('disconnect', () => {
