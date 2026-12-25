@@ -1,6 +1,6 @@
 import Doctor from '../models/Doctor.js';
 import Chat from '../models/Chat.js';
-import { computeDoctorStatus } from '../utils/statusHelper.js';
+import { computeDoctorStatus } from '../utils/doctorStatus.js';
 
 const normalizeSpecialization = (spec) => {
     if (!spec) return '';

@@ -1,19 +1,20 @@
-// Calculate distance between two coordinates using Haversine formula
+const EARTH_RADIUS_KM = 6371;
+
+const degreesToRadians = (degrees) => (degrees * Math.PI) / 180;
+
 const calculateDistance = (lat1, lon1, lat2, lon2) => {
-    const toRad = (value) => (value * Math.PI) / 180;
-    
-    const R = 6371; // km
-    const dLat = toRad(lat2 - lat1);
-    const dLon = toRad(lon2 - lon1);
-    
-    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-              Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-              Math.sin(dLon / 2) * Math.sin(dLon / 2);
-              
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    const d = R * c;
-    
-    return d; // Distance in km
+    const deltaLat = degreesToRadians(lat2 - lat1);
+    const deltaLon = degreesToRadians(lon2 - lon1);
+
+    const haversine =
+        Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2) +
+        Math.cos(degreesToRadians(lat1)) *
+            Math.cos(degreesToRadians(lat2)) *
+            Math.sin(deltaLon / 2) *
+            Math.sin(deltaLon / 2);
+
+    const centralAngle = 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+    return EARTH_RADIUS_KM * centralAngle;
 };
 
 export default calculateDistance;

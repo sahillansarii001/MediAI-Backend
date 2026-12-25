@@ -1,78 +1,72 @@
-# MediAI Backend API & Server
+# MediAI Backend
 
-The core backend service for MediAI, providing RESTful endpoints, WebRTC signaling, WebSocket rooms, AI symptom analysis, prescription OCR, email dispatches, and emergency telemetry.
+Express 5 API server handling authentication, doctor verification, appointments, consultation chats, Socket.IO signaling, AI symptom checking, prescription OCR, face-scan identification, pharmacy stock/orders, and emergency dispatch.
 
----
+## Stack
 
-## 🛠️ Tech Stack & Key Modules
+- Node.js (ES modules) and Express 5
+- MongoDB with Mongoose 9
+- Socket.IO for chat rooms, emergency alerts, and WebRTC signaling
+- OpenAI SDK targeting Google Gemini (`gemini-3.5-flash-lite`) or Groq (`qwen/qwen3.8-27b`, fallback `allam-2-7b`)
+- Tesseract.js and Sharp for prescription OCR preprocessing
+- `@vladmandic/face-api`, `@tensorflow/tfjs`, and `canvas` for 128-d face embeddings
+- Cloudinary for avatars, documents, and symptom images
+- JWT (`jsonwebtoken`) and `bcryptjs` for auth; Nodemailer with Google OAuth2 for email (logs to console when OAuth env vars are unset)
 
-- **Runtime**: Node.js & Express.js
-- **Database**: MongoDB with Mongoose ODM
-- **Real-Time Communication**: Socket.io (bi-directional emergency telemetry, chat rooms, WebRTC signaling)
-- **AI Engines**:
-  - Google Generative AI (`@google/genai` / Gemini 3.5 Flash Lite)
-  - Groq SDK (`groq-sdk` / LLaMA 3.3 70B Versatile)
-- **OCR Engine**: Tesseract.js (image-to-text medical report and prescription parsing)
-- **Cloud Storage**: Cloudinary (profile images, doctor proof documents, prescriptions)
-- **Authentication**: JSON Web Tokens (JWT) & bcryptjs password hashing
-- **Mailing**: Nodemailer with Google OAuth2 authentication
+## Structure
 
----
-
-## 📁 Directory Structure
-
-```
+```text
 MediAi_Backend/
-├── config/             # Database connection & Cloudinary setup
-├── controllers/        # Route controllers (auth, doctors, appointments, emergency, medicines, etc.)
-├── middleware/         # Auth verification & file upload handlers
-├── models/             # Mongoose schemas (User, Appointment, Emergency, Medicine, etc.)
-├── models_ai/          # Direct diagnostic LLM wrappers & prompts
-├── routes/             # Express API route endpoints
-├── scripts/            # Helper scripts & database utilities
-├── services/           # Socket.io notification dispatch & external integrations
-├── uploads/            # Temporary local file uploads buffer
-├── utils/              # Emailer & helper utilities
-├── server.js           # Server bootstrap, Socket.io initialization, and middleware pipeline
-├── .env.example        # Template for backend environment variables
-└── package.json        # Dependencies and scripts
+  config/         Database, Cloudinary, and consultation pricing config
+  controllers/    Request handlers per domain
+  face-models/    face-api.js pretrained weight files
+  jobs/           Background intervals (video call reminders)
+  middleware/     JWT auth, role guards, rate limiter, multer upload, error handler
+  models/         Mongoose schemas
+  routes/         Express routers mounted in server.js
+  scripts/        Model download and face-api patch scripts
+  services/       Face recognition embedding and similarity matching
+  sockets/        Socket.IO room setup and WebRTC signaling handlers
+  tests/          Unit tests and local-DB API/Socket.IO tests
+  uploads/        Temporary local upload directory
+  utils/          AI client, audit logging, distance, encryption, JWT, OTP, email, doctor status
+  server.js       Express bootstrap and router registration
 ```
 
----
+## Setup
 
-## 🚀 Setup & Execution
-
-### 1. Install Dependencies
 ```bash
 npm install
-```
-
-### 2. Configure Environment
-Create `.env` using the provided template:
-```bash
 cp .env.example .env
-```
-Ensure you provide valid values for `MONGO_URI`, `JWT_SECRET`, and your chosen AI credentials (`GEMINI_API_KEY` and/or `GROQ_API_KEY`).
-
-### 3. Run Development Server
-```bash
+# Fill in MONGO_URI, JWT_SECRET, and AI/Cloudinary/OAuth values as needed
 npm run dev
 ```
 
-The server listens on `http://localhost:5000` by default.
+Default port: `5000`. Run tests against local MongoDB (`127.0.0.1:27017/mediai_test`) with:
 
----
+```bash
+npm test
+```
 
-## 📡 API Endpoints Overview
+## Route Prefixes
 
-| Route Prefix | Purpose |
+| Prefix | Purpose |
 |---|---|
-| `/api/auth` | User registration, login, profile retrieval, password recovery |
-| `/api/ai` | Symptom assessment, triage rating, prescription OCR analysis |
-| `/api/appointments`| Booking, scheduling, rescheduling, cancellations |
-| `/api/doctors` | Doctor profile directory, availability, ratings & reviews |
-| `/api/admin` | Verification review of doctor credentials, system management |
-| `/api/emergency` | SOS dispatch, guest emergency alerts, ambulance telemetry |
-| `/api/medicines` | Pharmacy inventory, stock levels, dosage guidelines |
-| `/api/prescriptions`| Prescription creation, medical records attachment |
-| `/api/chat` | Patient-doctor private message history |
+| `/api/auth` | Registration, OTP verification, login, token refresh, password recovery, profiles |
+| `/api/ai` | Symptom checker, symptom image upload, prescription OCR |
+| `/api/appointments` | Booking, listing, rescheduling, approvals, cancellations |
+| `/api/doctors` | Public doctor directory, specialization filter, doctor dashboard stats |
+| `/api/chats` | Consultation chat lifecycle, messages, seen status, follow-ups |
+| `/api/reports` | Clinical report drafts, edits, approval, retrieval |
+| `/api/medicines` | Patient medicine reminders |
+| `/api/medicine-stock` | Pharmacy stock inventory |
+| `/api/medicine-orders` | Patient medicine orders and status updates |
+| `/api/emergency` | Guest/patient SOS alerts and face-scan identification |
+| `/api/ambulances` | Ambulance fleet CRUD |
+| `/api/admin` | Hospital admin operations (users, doctors, appointments, reports, emergencies, transactions, audit logs) |
+| `/api/super-admin` | Platform governance, hospital/doctor verification, emergency control, analytics, settings |
+| `/api/notifications` | In-app notifications |
+| `/api/support-tickets` | Support ticket submission and responses |
+| `/api/patient/vitals` | Patient vitals recording and history |
+| `/api/patient/activity` | Weekly patient activity summary |
+| `/api/payment` | Simulated checkout, webhooks, consultation access payments |

@@ -2,7 +2,7 @@ import aiClient from '../utils/aiClient.js';
 import OpenAI from 'openai';
 import Doctor from '../models/Doctor.js';
 import HealthVitals from '../models/HealthVitals.js';
-import { computeDoctorStatus } from '../utils/statusHelper.js';
+import { computeDoctorStatus } from '../utils/doctorStatus.js';
 import { createAuditLog } from '../utils/auditLogger.js';
 
 // @desc    AI Symptom Checker

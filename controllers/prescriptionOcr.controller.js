@@ -1,14 +1,10 @@
-import aiClient from '../utils/aiClient.js';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
-
 import Tesseract from 'tesseract.js';
+import { getAIProviderConfig } from '../utils/aiClient.js';
 
-// @desc    Prescription OCR - Extract medications from uploaded image using AI Vision
-// @route   POST /api/ai/prescription-ocr
-// @access  Private (Patient)
-export const prescriptionOCR = async (req, res, next) => {
+export const prescriptionOcr = async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, message: 'No prescription image uploaded' });
@@ -70,8 +66,6 @@ export const prescriptionOCR = async (req, res, next) => {
         let extracted;
         const SYSTEM_PROMPT = 'You are an advanced medical parsing AI. Return ONLY a valid JSON object strictly matching this structure:\n{\n  "doctor": "Extracted Doctor Name or null",\n  "medicines": [\n    {\n      "name": "Medicine Name",\n      "dosage": "Dosage (e.g., 500mg, 1 tablet)",\n      "frequency": "Frequency (e.g., Twice daily, TDS)",\n      "duration": "Duration (e.g., 5 days)",\n      "uncertain": false\n    }\n  ],\n  "confidence": 95\n}\n\nThe "uncertain" field should be a boolean set to true ONLY if you are not very sure about the extraction (due to messy handwriting, unusual spelling, or poor image quality).';
 
-        // 4. Hybrid Logic: If OCR confidence is high, parse text; else fallback to Vision AI
-        const { getAIProviderConfig } = await import('../utils/aiClient.js');
         const activeAI = getAIProviderConfig();
 
         const parseJsonFromResponse = (content) => {

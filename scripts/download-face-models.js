@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const modelsDir = path.join(__dirname, '..', 'models_ai');
+const modelsDir = path.join(__dirname, '..', 'face-models');
 
 if (!fs.existsSync(modelsDir)) {
     fs.mkdirSync(modelsDir);

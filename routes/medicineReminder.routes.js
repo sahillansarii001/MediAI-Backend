@@ -1,5 +1,5 @@
 import express from 'express';
-import { addReminder, getPatientReminders, updateReminder, deleteReminder, updateReminderStatus } from '../controllers/medicine.controller.js';
+import { addReminder, getPatientReminders, updateReminder, deleteReminder, updateReminderStatus } from '../controllers/medicineReminder.controller.js';
 import { protect } from '../middleware/auth.middleware.js';
 import { authorize } from '../middleware/role.middleware.js';
 

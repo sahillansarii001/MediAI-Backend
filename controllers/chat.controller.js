@@ -2,7 +2,7 @@ import Chat from '../models/Chat.js';
 import Appointment from '../models/Appointment.js';
 import Report from '../models/Report.js';
 import Doctor from '../models/Doctor.js';
-import { computeDoctorStatus } from '../utils/statusHelper.js';
+import { computeDoctorStatus } from '../utils/doctorStatus.js';
 import aiClient from '../utils/aiClient.js';
 import Notification from '../models/Notification.js';
 

@@ -13,6 +13,5 @@ export const generateRefreshToken = (id, role) => {
     });
 };
 
-// Kept for backward compatibility if missed elsewhere, but generally we should use the named exports
 const generateToken = generateAccessToken;
 export default generateToken;

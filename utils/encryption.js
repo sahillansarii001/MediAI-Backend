@@ -5,14 +5,8 @@ import crypto from 'crypto';
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
 const IV_LENGTH = 16; // For AES, this is always 16
 
-/**
- * Encrypts a string (like a JSON stringified array of floats)
- * @param {string} text - The text to encrypt
- * @returns {string} - The encrypted string format `iv:encryptedData`
- */
 export function encryptData(text) {
     if (!text) return text;
-    // ensure key is exactly 32 bytes Buffer
     const keyBuffer = Buffer.from(ENCRYPTION_KEY, 'hex');
     if (keyBuffer.length !== 32) {
         throw new Error('ENCRYPTION_KEY must be a 64-character hex string (32 bytes)');
@@ -27,11 +21,6 @@ export function encryptData(text) {
     return iv.toString('hex') + ':' + encrypted.toString('hex');
 }
 
-/**
- * Decrypts text encrypted by encryptData
- * @param {string} text - The encrypted string format `iv:encryptedData`
- * @returns {string} - The original text
- */
 export function decryptData(text) {
     if (!text) return text;
     try {

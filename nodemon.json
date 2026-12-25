@@ -1,0 +1,3 @@
+{
+  "ignore": ["tests/*", "uploads/*", "*.md", "face-models/*"]
+}

@@ -5,7 +5,7 @@ import Report from '../models/Report.js';
 import EmergencyCase from '../models/EmergencyCase.js';
 import sendEmail from '../utils/sendEmail.js';
 import Notification from '../models/Notification.js';
-import { generateOTP, getOtpExpiry } from '../utils/otpHelper.js';
+import { generateOTP, getOtpExpiry } from '../utils/otp.js';
 import Transaction from '../models/Transaction.js';
 import AuditLog from '../models/AuditLog.js';
 import { createAuditLog } from '../utils/auditLogger.js';

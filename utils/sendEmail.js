@@ -65,7 +65,7 @@ const sendEmail = async (options) => {
     };
 
     const info = await transporter.sendMail(mailOptions);
-    console.log('✅ Email sent via Google OAuth2: %s', info.messageId);
+    console.log('Email sent via Google OAuth2: %s', info.messageId);
   } catch (err) {
     console.error('Failed to send email with Google OAuth2:', err);
     throw err;

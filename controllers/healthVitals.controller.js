@@ -1,16 +1,28 @@
 import HealthVitals from '../models/HealthVitals.js';
 
-// @desc    Add new vitals record
-// @route   POST /api/patient/vitals
-// @access  Private (Patient)
+const resolveTargetPatientId = (req) => {
+    if ((req.user.role === 'doctor' || req.user.role === 'admin') && req.query.patientId) {
+        return req.query.patientId;
+    }
+    return req.user._id;
+};
+
 export const addVitals = async (req, res, next) => {
     try {
-        const { heartRate, systolicBP, diastolicBP, temperature, oxygenLevel, weight, bloodSugar, source, recordedAt } = req.body;
-        
-        const patientId = req.user._id;
+        const {
+            heartRate,
+            systolicBP,
+            diastolicBP,
+            temperature,
+            oxygenLevel,
+            weight,
+            bloodSugar,
+            source,
+            recordedAt
+        } = req.body;
 
         const vitals = await HealthVitals.create({
-            patient: patientId,
+            patient: req.user._id,
             heartRate,
             systolicBP,
             diastolicBP,
@@ -32,17 +44,9 @@ export const addVitals = async (req, res, next) => {
     }
 };
 
-// @desc    Get latest vitals record
-// @route   GET /api/patient/vitals/latest
-// @access  Private (Patient / Doctor)
 export const getLatestVitals = async (req, res, next) => {
     try {
-        // Patients get their own, doctors can specify patientId
-        let patientId = req.user._id;
-        if ((req.user.role === 'doctor' || req.user.role === 'admin') && req.query.patientId) {
-            patientId = req.query.patientId;
-        }
-
+        const patientId = resolveTargetPatientId(req);
         const vitals = await HealthVitals.findOne({ patient: patientId })
             .sort({ recordedAt: -1, createdAt: -1 });
 
@@ -54,33 +58,19 @@ export const getLatestVitals = async (req, res, next) => {
             });
         }
 
-        res.status(200).json({
-            success: true,
-            data: vitals
-        });
+        res.status(200).json({ success: true, data: vitals });
     } catch (error) {
         next(error);
     }
 };
 
-// @desc    Get vitals history
-// @route   GET /api/patient/vitals/history
-// @access  Private (Patient / Doctor)
 export const getVitalsHistory = async (req, res, next) => {
     try {
-        // Patients get their own, doctors can specify patientId
-        let patientId = req.user._id;
-        if ((req.user.role === 'doctor' || req.user.role === 'admin') && req.query.patientId) {
-            patientId = req.query.patientId;
-        }
-
+        const patientId = resolveTargetPatientId(req);
         const history = await HealthVitals.find({ patient: patientId })
             .sort({ recordedAt: -1, createdAt: -1 });
 
-        res.status(200).json({
-            success: true,
-            data: history
-        });
+        res.status(200).json({ success: true, data: history });
     } catch (error) {
         next(error);
     }

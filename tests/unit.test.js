@@ -13,16 +13,16 @@ process.env.CLOUDINARY_CLOUD_NAME = '';
 process.env.CLOUDINARY_API_KEY = '';
 process.env.CLOUDINARY_API_SECRET = '';
 
-let calculateDistance, otpHelper, encryption, tokenHelper, pricing, aiClientMod, faceSvc;
+let calculateDistance, otpUtils, encryption, tokenUtils, pricing, aiClientModule, faceService;
 
 before(async () => {
     calculateDistance = (await import('../utils/calculateDistance.js')).default;
-    otpHelper = await import('../utils/otpHelper.js');
+    otpUtils = await import('../utils/otp.js');
     encryption = await import('../utils/encryption.js');
-    tokenHelper = await import('../utils/generateToken.js');
+    tokenUtils = await import('../utils/generateToken.js');
     pricing = (await import('../config/consultationPricing.js')).default;
-    aiClientMod = await import('../utils/aiClient.js');
-    faceSvc = await import('../services/faceRecognition.service.js');
+    aiClientModule = await import('../utils/aiClient.js');
+    faceService = await import('../services/faceRecognition.service.js');
 });
 
 describe('calculateDistance (Haversine)', () => {
@@ -42,15 +42,15 @@ describe('calculateDistance (Haversine)', () => {
     });
 });
 
-describe('otpHelper', () => {
+describe('otp utilities', () => {
     test('generateOTP returns a 6 digit numeric string', () => {
         for (let i = 0; i < 20; i++) {
-            assert.match(otpHelper.generateOTP(), /^\d{6}$/);
+            assert.match(otpUtils.generateOTP(), /^\d{6}$/);
         }
     });
 
     test('getOtpExpiry is about 10 minutes ahead', () => {
-        const diff = otpHelper.getOtpExpiry().getTime() - Date.now();
+        const diff = otpUtils.getOtpExpiry().getTime() - Date.now();
         assert.ok(diff > 9 * 60 * 1000 && diff <= 10 * 60 * 1000 + 1000);
     });
 });
@@ -84,7 +84,7 @@ describe('encryption (AES-256-CBC)', () => {
 describe('generateToken', () => {
     test('access token signs id and role and expires in 15m', async () => {
         const jwt = (await import('jsonwebtoken')).default;
-        const token = tokenHelper.generateAccessToken('507f1f77bcf86cd799439011', 'patient');
+        const token = tokenUtils.generateAccessToken('507f1f77bcf86cd799439011', 'patient');
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
         assert.equal(decoded.id, '507f1f77bcf86cd799439011');
         assert.equal(decoded.role, 'patient');
@@ -93,7 +93,7 @@ describe('generateToken', () => {
 
     test('refresh token carries isRefreshToken flag and long expiry', async () => {
         const jwt = (await import('jsonwebtoken')).default;
-        const token = tokenHelper.generateRefreshToken('507f1f77bcf86cd799439011', 'doctor');
+        const token = tokenUtils.generateRefreshToken('507f1f77bcf86cd799439011', 'doctor');
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
         assert.equal(decoded.isRefreshToken, true);
         assert.equal(decoded.role, 'doctor');
@@ -101,7 +101,7 @@ describe('generateToken', () => {
     });
 
     test('default export matches access token generator', () => {
-        assert.equal(tokenHelper.default, tokenHelper.generateAccessToken);
+        assert.equal(tokenUtils.default, tokenUtils.generateAccessToken);
     });
 });
 
@@ -115,7 +115,7 @@ describe('aiClient provider routing', () => {
     test('gemini model uses Google Gemini provider', () => {
         process.env.GEMINI_API_KEY = 'gemini-dummy';
         process.env.GROQ_API_KEY = 'groq-dummy';
-        const cfg = aiClientMod.getAIProviderConfig('gemini-3.5-flash-lite');
+        const cfg = aiClientModule.getAIProviderConfig('gemini-3.5-flash-lite');
         assert.equal(cfg.provider, 'Google Gemini');
         assert.equal(cfg.model, 'gemini-3.5-flash-lite');
         assert.ok(cfg.client);
@@ -123,7 +123,7 @@ describe('aiClient provider routing', () => {
 
     test('legacy 2.5 gemini name maps to gemini-3.5-flash-lite', () => {
         process.env.GEMINI_API_KEY = 'gemini-dummy';
-        const cfg = aiClientMod.getAIProviderConfig('gemini-2.5-pro');
+        const cfg = aiClientModule.getAIProviderConfig('gemini-2.5-pro');
         assert.equal(cfg.provider, 'Google Gemini');
         assert.equal(cfg.model, 'gemini-3.5-flash-lite');
     });
@@ -131,7 +131,7 @@ describe('aiClient provider routing', () => {
     test('llama model routes to Groq and maps to qwen', () => {
         process.env.GEMINI_API_KEY = 'gemini-dummy';
         process.env.GROQ_API_KEY = 'groq-dummy';
-        const cfg = aiClientMod.getAIProviderConfig('llama-3.3-70b-versatile');
+        const cfg = aiClientModule.getAIProviderConfig('llama-3.3-70b-versatile');
         assert.equal(cfg.provider, 'Groq');
         assert.equal(cfg.model, 'qwen/qwen3.8-27b');
         assert.equal(cfg.fallbackModel, 'allam-2-7b');
@@ -140,7 +140,7 @@ describe('aiClient provider routing', () => {
     test('missing Gemini key with Groq key falls back to Groq', () => {
         process.env.GEMINI_API_KEY = '';
         process.env.GROQ_API_KEY = 'groq-dummy';
-        const cfg = aiClientMod.getAIProviderConfig('gemini-3.5-flash-lite');
+        const cfg = aiClientModule.getAIProviderConfig('gemini-3.5-flash-lite');
         assert.equal(cfg.provider, 'Groq');
         process.env.GEMINI_API_KEY = 'gemini-dummy';
     });
@@ -148,21 +148,21 @@ describe('aiClient provider routing', () => {
 
 describe('faceRecognition.cosineSimilarity', () => {
     test('identical vectors give 1', () => {
-        assert.equal(faceSvc.cosineSimilarity([1, 0, 0], [1, 0, 0]), 1);
+        assert.equal(faceService.cosineSimilarity([1, 0, 0], [1, 0, 0]), 1);
     });
 
     test('orthogonal vectors give 0', () => {
-        assert.equal(faceSvc.cosineSimilarity([1, 0], [0, 1]), 0);
+        assert.equal(faceService.cosineSimilarity([1, 0], [0, 1]), 0);
     });
 
     test('opposite vectors give -1', () => {
-        assert.equal(faceSvc.cosineSimilarity([1, 0], [-1, 0]), -1);
+        assert.equal(faceService.cosineSimilarity([1, 0], [-1, 0]), -1);
     });
 
     test('mismatched length or zero vector gives 0', () => {
-        assert.equal(faceSvc.cosineSimilarity([1, 0], [1, 0, 0]), 0);
-        assert.equal(faceSvc.cosineSimilarity([0, 0], [1, 1]), 0);
-        assert.equal(faceSvc.cosineSimilarity(null, [1]), 0);
+        assert.equal(faceService.cosineSimilarity([1, 0], [1, 0, 0]), 0);
+        assert.equal(faceService.cosineSimilarity([0, 0], [1, 1]), 0);
+        assert.equal(faceService.cosineSimilarity(null, [1]), 0);
     });
 });
 
@@ -173,9 +173,9 @@ describe('sendEmail mock mode', () => {
     });
 });
 
-describe('statusHelper.computeDoctorStatus', () => {
+describe('doctorStatus.computeDoctorStatus', () => {
     test('returns available for missing doctor', async () => {
-        const { computeDoctorStatus } = await import('../utils/statusHelper.js');
+        const { computeDoctorStatus } = await import('../utils/doctorStatus.js');
         assert.equal(await computeDoctorStatus(null), 'available');
     });
 });

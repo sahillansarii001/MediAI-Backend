@@ -3,12 +3,11 @@ import { Canvas, Image, ImageData, loadImage } from 'canvas';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-// Mocking environment for face-api
 faceapi.env.monkeyPatch({ Canvas, Image, ImageData });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const modelsPath = path.join(__dirname, '..', 'models_ai');
+const modelsPath = path.join(__dirname, '..', 'face-models');
 
 let modelsLoaded = false;
 
@@ -43,7 +42,7 @@ export async function getFaceEmbedding(imageBuffer) {
     try {
         const img = await loadImage(imageBuffer);
         
-        // Resize large images to significantly speed up processing time on the backend CPU
+        // Downscale large images to keep CPU inference fast.
         const MAX_WIDTH = 400;
         let scale = 1;
         if (img.width > MAX_WIDTH) {
@@ -58,11 +57,8 @@ export async function getFaceEmbedding(imageBuffer) {
             .withFaceLandmarks()
             .withFaceDescriptor();
 
-        if (!detection) {
-            return null; // No face detected
-        }
-        
-        // Convert Float32Array to standard array
+        if (!detection) return null;
+
         return Array.from(detection.descriptor);
     } catch (error) {
         console.error('Error processing image for face recognition:', error);
