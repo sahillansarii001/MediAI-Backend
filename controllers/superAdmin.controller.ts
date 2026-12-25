@@ -27,7 +27,7 @@ export const getDashboardStats = async (req, res) => {
         };
 
         const [
-            totalUsers, totalPatients, totalDoctors, totalAdmins,
+            totalUsers, totalPatients, totalDoctors, activeDoctors, totalAdmins,
             totalEmergencies, activeEmergencies, resolvedEmergencies, pendingEmergencies,
             guestEmergencies, patientEmergencies,
             totalAppointments, totalReports, totalSupportTickets,
@@ -36,6 +36,7 @@ export const getDashboardStats = async (req, res) => {
             User.countDocuments(),
             User.countDocuments({ role: 'patient' }),
             Doctor.countDocuments(),
+            Doctor.countDocuments({ verificationStatus: 'approved', accountStatus: 'active' }),
             User.countDocuments({ role: 'admin' }),
             EmergencyCase.countDocuments(),
             EmergencyCase.countDocuments({ status: { $in: ['pending', 'assigned', 'dispatched'] } }),
@@ -67,6 +68,7 @@ export const getDashboardStats = async (req, res) => {
                 totalUsers,
                 totalPatients,
                 totalDoctors,
+                activeDoctors,
                 totalAdmins,
                 totalEmergencies,
                 activeEmergencies,
