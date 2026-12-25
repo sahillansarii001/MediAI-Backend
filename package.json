@@ -4,7 +4,7 @@
   "description": "MediAI Healthcare AI Backend Server",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test tests/unit.test.js tests/api.test.js",
     "dev": "nodemon server.js",
     "start": "node server.js",
     "postinstall": "node scripts/patch-face-api.js"
@@ -42,6 +42,7 @@
   },
   "homepage": "https://github.com/sahillansarii001/MediAI-Backend#readme",
   "devDependencies": {
-    "nodemon": "^3.1.11"
+    "nodemon": "^3.1.11",
+    "socket.io-client": "^4.8.4"
   }
 }
