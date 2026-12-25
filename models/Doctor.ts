@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 const doctorSchema = new mongoose.Schema({
     fullName: { type: String, required: true },
     email: { type: String, required: true, unique: true },
-    password: { type: String, required: true },
+    password: { type: String, required: true, minlength: 6 },
     role: { type: String, default: 'doctor' },
     specialization: { type: String, required: true },
     licenseNumber: { type: String, required: true },

@@ -25,6 +25,13 @@ export const protect = async (req, res, next) => {
                 return res.status(401).json({ success: false, message: 'Not authorized, user not found' });
             }
 
+            const suspended = decoded.role === 'doctor'
+                ? req.user.accountStatus === 'suspended'
+                : req.user.isActive === false;
+            if (suspended) {
+                return res.status(403).json({ success: false, message: 'Account is suspended' });
+            }
+
             // Convert to object to allow role override and prevent Mongoose "hidden" role issues
             const userObj = req.user.toObject();
             

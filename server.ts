@@ -45,10 +45,24 @@ app.set('io', io);
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use(express.json());
 
+const SENSITIVE_BODY_KEYS = new Set([
+    'password', 'currentPassword', 'newPassword', 'confirmPassword',
+    'otp', 'adminAccessCode', 'token', 'refreshToken', 'resetToken', 'faceEmbedding'
+]);
+const redactBody = (value: any) => {
+    if (Array.isArray(value)) return value.map(redactBody);
+    if (!value || typeof value !== 'object') return value;
+    const result: Record<string, any> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        result[key] = SENSITIVE_BODY_KEYS.has(key) ? '[REDACTED]' : redactBody(entry);
+    }
+    return result;
+};
+
 app.use((req, _res, next) => {
     console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
     if (req.method !== 'GET') {
-        console.log('Body:', JSON.stringify(req.body, null, 2));
+        console.log('Body:', JSON.stringify(redactBody(req.body), null, 2));
     }
     next();
 });

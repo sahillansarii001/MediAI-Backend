@@ -63,6 +63,8 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - `tsconfig.json`: TypeScript configuration (`NodeNext`, emits compiled JS to `dist/`).
 - `types/express.d.ts`: Global Express `Request` type augmentation (`req.user`, `req.doctor`, Multer files).
 
+Test harness note: `tests/api.test.ts` starts the server with `node --import tsx server.ts` against local `mediai_test`; it does not use `server.js`.
+
 ### `config/`
 - `config/cloudinary.ts`: Configures Cloudinary SDK from env credentials.
 - `config/consultationPricing.ts`: Static pricing map (`chat: 100`, `voice: 200`, `video: 300`).

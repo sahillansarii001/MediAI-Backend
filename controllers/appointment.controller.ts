@@ -270,10 +270,25 @@ export const updateAppointment = async (req, res, next) => {
         const oldTime = appointment.time;
         const oldStatus = appointment.status;
 
-        // Determine transitions based on who is updating and what they are updating
-        let updatedData = { ...req.body };
-        delete updatedData.patient;
-        delete updatedData.doctor;
+        // Only these fields can be changed by API callers. Payment fields are set by the payment flow only.
+        const editableFields = ['date', 'time', 'consultationType', 'reason', 'status'];
+        const updatedData: Record<string, any> = {};
+        for (const field of editableFields) {
+            if (req.body[field] !== undefined) updatedData[field] = req.body[field];
+        }
+
+        const roleStatuses: Record<string, string[]> = {
+            patient: ['scheduled', 'approved_pending_payment', 'cancelled', 'pending_reschedule_by_patient'],
+            doctor: ['scheduled', 'approved_pending_payment', 'completed', 'cancelled', 'pending_reschedule_by_doctor'],
+            admin: ['pending', 'pending_reschedule_by_doctor', 'pending_reschedule_by_patient', 'approved_pending_payment', 'scheduled', 'completed', 'cancelled'],
+            super_admin: ['pending', 'pending_reschedule_by_doctor', 'pending_reschedule_by_patient', 'approved_pending_payment', 'scheduled', 'completed', 'cancelled']
+        };
+        if (updatedData.status !== undefined) {
+            const allowed = roleStatuses[req.user.role] || [];
+            if (!allowed.includes(updatedData.status)) {
+                return res.status(403).json({ success: false, message: 'Status change is not allowed for your role' });
+            }
+        }
 
         const isDateOrTimeChanged = 
             (req.body.date && new Date(req.body.date).getTime() !== new Date(oldDate).getTime()) ||

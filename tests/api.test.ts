@@ -146,7 +146,7 @@ before(async () => {
         CLOUDINARY_API_KEY: '',
         CLOUDINARY_API_SECRET: ''
     };
-    serverProc = spawn(process.execPath, ['server.js'], { cwd: backendDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    serverProc = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], { cwd: backendDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
     serverProc.stdout.on('data', (d) => { serverLogs += d.toString(); if (serverLogs.length > 400000) serverLogs = serverLogs.slice(-200000); });
     serverProc.stderr.on('data', (d) => { serverError += d.toString(); if (serverError.length > 400000) serverError = serverError.slice(-200000); });
 
@@ -2199,5 +2199,182 @@ describe('20. Second-pass findings: socket auth, login lockout, realtime events,
         assert.equal(r.status, 403);
         const reloaded = await Report.findById(rep._id);
         assert.equal(reloaded.status, 'Draft by AI');
+    });
+});
+
+// ---------------------------------------------------------------------------
+describe('21. Final audit pass: auth bypass, suspension, validation and field safety', () => {
+    test('verify-otp never issues tokens for a verified account and blocks suspended accounts', async () => {
+        let r = await api('POST', '/auth/verify-otp', { body: { email: 'patient@test.local', otp: '123456' } });
+        assert.equal(r.status, 400);
+        assert.equal(r.data.token, undefined);
+        assert.equal(r.data.refreshToken, undefined);
+
+        const pending = await User.create({
+            fullName: 'Blocked Pending', email: 'blockedpending@test.local', password: PASSWORD,
+            role: 'patient', isVerified: false, isActive: false, otp: '123456', otpExpire: new Date(Date.now() + 600000)
+        });
+        r = await api('POST', '/auth/verify-otp', { body: { email: 'blockedpending@test.local', otp: '123456', role: 'patient' } });
+        assert.equal(r.status, 403);
+        const reloaded = await User.findById(pending._id);
+        assert.equal(reloaded.isVerified, false);
+        await User.findByIdAndDelete(pending._id);
+    });
+
+    test('a suspended account cannot use its access token', async () => {
+        const temp = await User.create({
+            fullName: 'Suspend Probe', email: 'suspendprobe@test.local', password: PASSWORD,
+            role: 'patient', isVerified: true, isActive: true
+        });
+        let r = await login('suspendprobe@test.local', PASSWORD, 'patient');
+        assert.equal(r.status, 200);
+        const token = r.data.token;
+        const refreshToken = r.data.refreshToken;
+
+        r = await api('GET', '/auth/me', { token });
+        assert.equal(r.status, 200);
+
+        r = await api('PUT', `/admin/users/${temp._id}/status`, { token: T.admin });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.isActive, false);
+
+        r = await api('GET', '/auth/me', { token });
+        assert.equal(r.status, 403);
+        r = await api('POST', '/auth/refresh', { body: { refreshToken } });
+        assert.equal(r.status, 403);
+
+        await api('PUT', `/admin/users/${temp._id}/status`, { token: T.admin });
+        r = await api('GET', '/auth/me', { token });
+        assert.equal(r.status, 200);
+        await User.findByIdAndDelete(temp._id);
+    });
+
+    test('password length is validated on register, change and reset', async () => {
+        let r = await api('POST', '/auth/register', { body: { fullName: 'Short Pass', email: 'shortpass@test.local', password: '123' } });
+        assert.equal(r.status, 400);
+
+        r = await api('PUT', '/auth/change-password', { token: T.patient, body: { currentPassword: PASSWORD, newPassword: '123' } });
+        assert.equal(r.status, 400);
+        assert.match(r.data.message, /6 characters/i);
+
+        r = await api('POST', '/auth/reset-password/bogus-token', { body: { password: '123' } });
+        assert.equal(r.status, 400);
+        assert.match(r.data.message, /6 characters/i);
+    });
+
+    test('appointment updates cannot change payment fields and only allow role statuses', async () => {
+        let r = await api('POST', '/appointments', {
+            token: T.patient2,
+            body: { doctor: String(s.doctor2._id), date: '2027-01-04T12:00:00.000Z', time: '10:30', consultationType: 'online', reason: 'Audit probe' }
+        });
+        assert.equal(r.status, 201);
+        const apptId = r.data.data._id;
+
+        r = await api('PUT', `/appointments/${apptId}`, { token: T.patient2, body: { paymentStatus: 'paid', amount: 1 } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.paymentStatus, 'pending');
+        assert.equal(r.data.data.amount, 500);
+
+        r = await api('PUT', `/appointments/${apptId}`, { token: T.patient2, body: { status: 'completed' } });
+        assert.equal(r.status, 403);
+        const stored = await Appointment.findById(apptId);
+        assert.equal(stored.status, 'pending');
+        assert.equal(stored.paymentStatus, 'pending');
+
+        await api('DELETE', `/appointments/${apptId}`, { token: T.patient2 });
+    });
+
+    test('admin transaction status validation and super admin admin-edit safety', async () => {
+        let r = await api('POST', '/admin/transactions', { token: T.admin, body: { patient: String(s.patient._id), amount: 50 } });
+        assert.equal(r.status, 201);
+        const txId = r.data.data._id;
+        r = await api('PATCH', `/admin/transactions/${txId}/status`, { token: T.admin, body: { status: 'bogus' } });
+        assert.equal(r.status, 400);
+        r = await api('PATCH', `/admin/transactions/${new mongoose.Types.ObjectId()}/status`, { token: T.admin, body: { status: 'completed' } });
+        assert.equal(r.status, 404);
+        await api('DELETE', `/admin/transactions/${txId}`, { token: T.admin });
+
+        r = await api('POST', '/super-admin/admins', {
+            token: T.superAdmin,
+            body: { fullName: 'Safe Admin', email: 'safeadmin@test.local', password: 'Admin@1234', adminAccessCode: 'CODE2' }
+        });
+        assert.equal(r.status, 201);
+        const adminId = r.data.data._id;
+
+        r = await api('PUT', `/super-admin/admins/${adminId}`, { token: T.superAdmin, body: { role: 'super_admin', fullName: 'Safe Admin 2' } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.role, 'admin');
+        assert.equal(r.data.data.fullName, 'Safe Admin 2');
+
+        r = await api('PUT', `/super-admin/admins/${adminId}`, { token: T.superAdmin, body: { email: 'admin@test.local' } });
+        assert.equal(r.status, 400);
+        r = await api('PUT', `/super-admin/admins/${adminId}`, { token: T.superAdmin, body: { password: '123' } });
+        assert.equal(r.status, 400);
+
+        await api('DELETE', `/super-admin/admins/${adminId}`, { token: T.superAdmin });
+    });
+
+    test('report edit cannot change patient, doctor or status', async () => {
+        const rep = await Report.create({ patient: s.patient._id, doctor: s.doctor1._id, title: 'Edit Safety', summary: 'Before', status: 'Draft by AI' });
+        let r = await api('PUT', `/reports/${rep._id}`, {
+            token: T.doctor1,
+            body: { patient: String(s.patient2._id), doctor: String(s.doctor2._id), summary: 'After', status: 'Approved' }
+        });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.summary, 'After');
+        assert.equal(r.data.data.status, 'Edited');
+        assert.equal(String(r.data.data.patient), String(s.patient._id));
+        assert.equal(String(r.data.data.doctor), String(s.doctor1._id));
+        await api('DELETE', `/reports/${rep._id}`, { token: T.doctor1 });
+    });
+
+    test('payment webhook is idempotent and creates one transaction', async () => {
+        const appt = await Appointment.create({
+            patient: s.patient._id, doctor: s.doctor1._id, date: new Date('2027-01-05T10:00:00.000Z'),
+            time: '10:00', consultationType: 'online', reason: 'Idempotent probe'
+        });
+        let r = await api('POST', '/payment/simulate-webhook', { token: T.patient, body: { type: 'appointment', itemId: appt._id } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.paymentStatus, 'paid');
+        r = await api('POST', '/payment/simulate-webhook', { token: T.patient, body: { type: 'appointment', itemId: appt._id } });
+        assert.equal(r.status, 200);
+        assert.match(r.data.message, /already processed/i);
+        const count = await Transaction.countDocuments({ appointment: appt._id });
+        assert.equal(count, 1);
+        await Transaction.deleteMany({ appointment: appt._id });
+        await Appointment.findByIdAndDelete(appt._id);
+    });
+
+    test('a paid appointment allows chat creation for its patient and doctor', async () => {
+        const appt = await Appointment.create({
+            patient: s.patient2._id, doctor: s.doctor1._id, date: new Date('2027-01-06T10:00:00.000Z'),
+            time: '10:00', consultationType: 'online', reason: 'Paid chat probe',
+            status: 'scheduled', paymentStatus: 'paid'
+        });
+        let r = await api('POST', '/chats', { token: T.patient2, body: { appointmentId: appt._id } });
+        assert.equal(r.status, 201);
+        const chatId = r.data.data._id;
+        r = await api('POST', '/chats', { token: T.doctor1, body: { appointmentId: appt._id } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data._id, chatId);
+        await Chat.findByIdAndDelete(chatId);
+        await Appointment.findByIdAndDelete(appt._id);
+    });
+
+    test('doctor verification response hides password and one-time code', async () => {
+        let r = await api('POST', '/admin/doctors', {
+            token: T.admin,
+            body: { fullName: 'Dr Verify Probe', email: 'verifyprobe@test.local', password: 'Doc@12345', specialization: 'ENT', licenseNumber: 'LIC-990', yearsOfExperience: 2 }
+        });
+        assert.equal(r.status, 201);
+        const id = r.data.data._id;
+        r = await api('PUT', `/admin/doctors/${id}/verify`, { token: T.superAdmin, body: { status: 'approved' } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.password, undefined);
+        assert.equal(r.data.data.otp, undefined);
+        assert.equal(r.data.data.otpExpire, undefined);
+        const saved = await Doctor.findById(id);
+        assert.ok(saved.otp);
+        await api('DELETE', `/admin/doctors/${id}`, { token: T.admin });
     });
 });

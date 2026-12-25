@@ -70,17 +70,26 @@ export const simulateWebhook = async (req, res, next) => {
             if (existing && !isAdmin && !ownsItem(existing)) {
                 return res.status(403).json({ success: false, message: 'Not authorized to pay for this appointment' });
             }
+            if (existing?.paymentStatus === 'paid') {
+                return res.status(200).json({ success: true, message: 'Payment already processed', data: existing });
+            }
             updatedItem = existing ? await Appointment.findByIdAndUpdate(itemId, { paymentStatus: 'paid', status: 'scheduled' }, { new: true }) : null;
         } else if (type === 'medicine_order') {
             const existing = await MedicineOrder.findById(itemId);
             if (existing && !isAdmin && !ownsItem(existing)) {
                 return res.status(403).json({ success: false, message: 'Not authorized to pay for this order' });
             }
+            if (existing?.paymentStatus === 'paid') {
+                return res.status(200).json({ success: true, message: 'Payment already processed', data: existing });
+            }
             updatedItem = existing ? await MedicineOrder.findByIdAndUpdate(itemId, { paymentStatus: 'paid' }, { new: true }) : null;
         } else if (type === 'chat') {
             const existing = await Chat.findById(itemId);
             if (existing && !isAdmin && !ownsItem(existing)) {
                 return res.status(403).json({ success: false, message: 'Not authorized to pay for this chat' });
+            }
+            if (existing?.paymentStatus === 'paid') {
+                return res.status(200).json({ success: true, message: 'Payment already processed', data: existing });
             }
             // Update chat payment status and store mode & amount (amount already part of chat)
             updatedItem = existing ? await Chat.findByIdAndUpdate(itemId, { paymentStatus: 'paid' }, { new: true }) : null;

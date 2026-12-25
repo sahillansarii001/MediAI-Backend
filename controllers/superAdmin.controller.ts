@@ -154,27 +154,51 @@ export const createAdmin = async (req, res) => {
         res.status(201).json({ success: true, data: adminObj });
     } catch (error) {
         console.error('createAdmin error:', error.message);
+        if (error.name === 'ValidationError' || error.code === 11000) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: error.message });
     }
 };
 
+const EDITABLE_ADMIN_FIELDS = new Set([
+    'fullName', 'email', 'phone', 'assignedRegion', 'isActive', 'isVerified',
+    'verificationStatus', 'region', 'hospitalName', 'hospitalContactNumber',
+    'hospitalMapLink', 'hospitalRegistrationNumber', 'organizationPan',
+    'hospitalRegistrationCertificate', 'legalEntityProof', 'authorizedRepGovId',
+    'authorizationProof', 'hospitalAddressProof', 'nabhCertificate', 'gstCertificate',
+    'mustChangePassword'
+]);
+
 export const updateAdmin = async (req, res) => {
     try {
-        const { password, adminAccessCode, ...updateData } = req.body;
+        const { password, adminAccessCode, ...raw } = req.body;
+        const updateData: Record<string, any> = {};
+        for (const [key, value] of Object.entries(raw)) {
+            if (EDITABLE_ADMIN_FIELDS.has(key)) updateData[key] = value;
+        }
         const admin = await User.findById(req.params.id);
 
         if (!admin || admin.role !== 'admin') {
             return res.status(404).json({ success: false, message: 'Admin not found' });
         }
 
-        Object.keys(updateData).forEach(key => {
-            admin[key] = updateData[key];
-        });
+        if (updateData.email) {
+            const email = String(updateData.email).toLowerCase();
+            const existingUser = await User.findOne({ email, _id: { $ne: admin._id } });
+            const existingDoctor = await Doctor.findOne({ email });
+            if (existingUser || existingDoctor) {
+                return res.status(400).json({ success: false, message: 'Email already in use' });
+            }
+            updateData.email = email;
+        }
 
-        if (password && password.trim() !== '') {
+        Object.assign(admin, updateData);
+
+        if (password && String(password).trim() !== '') {
             admin.password = password;
         }
-        if (adminAccessCode && adminAccessCode.trim() !== '') {
+        if (adminAccessCode && String(adminAccessCode).trim() !== '') {
             admin.adminAccessCode = adminAccessCode;
         }
 
@@ -195,6 +219,9 @@ export const updateAdmin = async (req, res) => {
         res.status(200).json({ success: true, data: adminObj });
     } catch (error) {
         console.error('updateAdmin error:', error.message);
+        if (error.name === 'ValidationError' || error.code === 11000) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: error.message });
     }
 };

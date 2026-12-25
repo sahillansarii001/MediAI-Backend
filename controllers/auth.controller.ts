@@ -8,6 +8,7 @@ import {
 } from "../utils/generateToken.js";
 import crypto from "crypto";
 import sendEmail from "../utils/sendEmail.js";
+import { generateOTP } from "../utils/otp.js";
 import { isLoginLocked, recordLoginFailure, clearLoginFailures } from "../middleware/rateLimiter.middleware.js";
 import Notification from "../models/Notification.js";
 import { getFaceEmbedding } from "../services/faceRecognition.service.js";
@@ -35,9 +36,6 @@ const uploadToCloudinary = async (file, folder = "avatars") => {
     return file.filename; // fallback
   }
 };
-// Helper to generate OTP
-const generateOtp = () =>
-  Math.floor(100000 + Math.random() * 900000).toString();
 
 const getOtpTemplate = (otp) => `
 <div style="font-family: Arial, sans-serif; padding: 20px; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px;">
@@ -112,7 +110,7 @@ export const registerPatient = async (req, res, next) => {
         .json({ success: false, message: "Email already registered" });
     }
 
-    const otp = generateOtp();
+    const otp = generateOTP();
     const otpExpire = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
 
     let user;
@@ -223,9 +221,6 @@ export const registerPatient = async (req, res, next) => {
     }
 
     try {
-      console.log(
-        `[Patient Registration] Generated OTP for ${user.email}: ${otp}`,
-      );
       await sendEmail({
         email: user.email,
         subject: "MediAI - Verify Your Email",
@@ -529,9 +524,20 @@ export const verifyOtp = async (req, res, next) => {
         .json({ success: false, message: "User not found" });
     }
 
-    // If user is already verified and has no pending OTP, return existing session
-    if (user.isVerified && (!user.otp || user.otp === '')) {
-      return sendTokenResponse(user, 200, res, isDoctor);
+    const isSuspended = isDoctor
+      ? user.accountStatus === "suspended"
+      : user.isActive === false;
+    if (isSuspended) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Account is suspended" });
+    }
+
+    // Verified users must log in with their password. Never issue tokens here.
+    if (user.isVerified) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Email already verified. Please log in." });
     }
 
     if (!user.otp || String(user.otp).trim() !== String(otp).trim()) {
@@ -610,7 +616,7 @@ export const resendOtp = async (req, res, next) => {
         .json({ success: false, message: "User is already verified" });
     }
 
-    const otp = generateOtp();
+    const otp = generateOTP();
     const otpExpire = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
 
     user.otp = otp;
@@ -834,7 +840,7 @@ export const login = async (req, res, next) => {
 
       if (canVerify) {
         // Automatically generate and send a new OTP since there is no resend button on login UI
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const otp = generateOTP();
         user.otp = otp;
         user.otpExpire = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
         await user.save({ validateBeforeSave: false });
@@ -874,7 +880,12 @@ export const login = async (req, res, next) => {
 // @access  Public
 export const forgotPassword = async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const email = String(req.body.email || "").toLowerCase().trim();
+    if (!email) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Please provide email" });
+    }
 
     let user = await User.findOne({ email });
     let isDoctor = false;
@@ -909,6 +920,17 @@ export const forgotPassword = async (req, res, next) => {
       console.log(`[FORGOT PASSWORD] Token for ${email}: ${resetToken}`);
     }
 
+    const resetUrl = `${process.env.FRONTEND_URL || "http://localhost:3000"}/auth/reset-password?token=${resetToken}`;
+    try {
+      await sendEmail({
+        email,
+        subject: "MediAI - Password Reset Request",
+        message: `Hello,\n\nWe received a request to reset your password. Use this link within 10 minutes: ${resetUrl}\n\nIf you did not request this, ignore this email.\n\nBest regards,\nThe MediAI Team`,
+      });
+    } catch (emailError) {
+      console.error("Password reset email failed:", emailError);
+    }
+
     const response: Record<string, any> = {
       success: true,
       message: isProduction
@@ -929,6 +951,12 @@ export const forgotPassword = async (req, res, next) => {
 // @access  Public
 export const resetPassword = async (req, res, next) => {
   try {
+    if (typeof req.body.password !== "string" || req.body.password.length < 6) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Password must be at least 6 characters" });
+    }
+
     // Get hashed token
     const resetPasswordToken = crypto
       .createHash("sha256")
@@ -974,6 +1002,16 @@ export const resetPassword = async (req, res, next) => {
 export const changePassword = async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = req.body;
+    if (!currentPassword) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Current password is required" });
+    }
+    if (typeof newPassword !== "string" || newPassword.length < 6) {
+      return res
+        .status(400)
+        .json({ success: false, message: "New password must be at least 6 characters" });
+    }
 
     let user;
     if (req.user.role === "doctor") {
@@ -1144,7 +1182,7 @@ export const updateProfile = async (req, res, next) => {
       user.email = emailLower;
     }
 
-    await user.save({ validateBeforeSave: false });
+    await user.save();
 
     let calculatedStatus = user.onlineStatus;
     if (req.user.role === "doctor") {

@@ -252,6 +252,9 @@ export const addDoctor = async (req, res) => {
         res.status(201).json({ success: true, data: docObj, message: 'Doctor added successfully. Awaiting Admin verification.' });
     } catch (error) {
         console.error('addDoctor error:', error.message);
+        if (error.name === 'ValidationError' || error.code === 11000) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: error.message });
     }
 };
@@ -283,7 +286,7 @@ export const verifyDoctor = async (req, res) => {
             req.params.id,
             { $set: updateData },
             { new: true, runValidators: false }
-        );
+        ).select('-password');
 
         if (!doctor) {
             return res.status(404).json({ success: false, message: 'Doctor not found' });
@@ -322,8 +325,6 @@ export const verifyDoctor = async (req, res) => {
                 </div>
                 `;
 
-                console.log(`[Doctor Approved] Generated OTP for ${doctor.email}: ${doctor.otp}`);
-                
                 await sendEmail({
                     email: doctor.email,
                     subject: 'MediAI - Account Approved! 🎉',
@@ -349,7 +350,11 @@ export const verifyDoctor = async (req, res) => {
             console.error('Failed to create notification:', notifError.message);
         }
 
-        res.status(200).json({ success: true, data: doctor });
+        const doctorObj = doctor.toObject();
+        delete doctorObj.password;
+        delete doctorObj.otp;
+        delete doctorObj.otpExpire;
+        res.status(200).json({ success: true, data: doctorObj });
     } catch (error) {
         console.error('verifyDoctor error:', error.message);
         res.status(500).json({ success: false, message: error.message });
@@ -504,13 +509,21 @@ export const addTransaction = async (req, res) => {
         res.status(201).json({ success: true, data: transaction });
     } catch (error) {
         console.error('addTransaction error:', error.message);
+        if (error.name === 'ValidationError' || error.code === 11000) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: error.message });
     }
 };
 
 export const updateTransactionStatus = async (req, res) => {
     try {
+        const validStatuses = ['pending', 'completed', 'failed', 'refunded'];
+        if (!validStatuses.includes(req.body.status)) {
+            return res.status(400).json({ success: false, message: 'Invalid transaction status' });
+        }
         const transaction = await Transaction.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true });
+        if (!transaction) return res.status(404).json({ success: false, message: 'Transaction not found' });
         res.status(200).json({ success: true, data: transaction });
     } catch (error) {
         console.error('updateTransactionStatus error:', error.message);
