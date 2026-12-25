@@ -8,7 +8,7 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 
 ## 2. Which stacks are used?
 
-- Runtime: Node.js 22 (ES modules)
+- Runtime: Node.js 22 (ES modules) with TypeScript (`tsc` → `dist/`, `tsx` for dev/tests)
 - HTTP framework: Express 5
 - Database: MongoDB with Mongoose 9 (Atlas in `.env`; local `127.0.0.1:27017/mediai_test` for API tests)
 - Real-time: Socket.IO 4
@@ -25,11 +25,14 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 
 - Keep mounted Express API prefixes unchanged (`/api/medicines`, `/api/chats`, `/api/ai`, etc.) so frontend requests and tests remain stable.
 - Keep `medicineReminder` naming for `/api/medicines` files because that domain stores reminders, not pharmacy stock.
-- Extract Socket.IO signaling into `sockets/socketServer.js` and the 30-second reminder timer into `jobs/videoCallReminderJob.js` so `server.js` stays focused on bootstrap and routing.
+- Extract Socket.IO signaling into `sockets/socketServer.ts` and the 30-second reminder timer into `jobs/videoCallReminderJob.ts` so `server.js` stays focused on bootstrap and routing.
 - Ignore `tests/*`, `uploads/*`, `*.md`, and `face-models/*` in `nodemon.json` so test runs and uploads do not restart port `5000`.
 - Store 128-d face embeddings AES-256-CBC encrypted (`select: false`) in MongoDB.
 - Use `otp.js` and `doctorStatus.js` instead of generic `*Helper` names; use `prescriptionOcr.controller.js` and `download-face-models.js` for consistent casing.
 - Use `face-models/` for `face-api.js` weights instead of `models_ai/`.
+- Backend source files use TypeScript (`.ts`) with `NodeNext` module resolution; relative `.js` import specifiers are preserved so `tsx` and compiled `dist/*.js` both resolve cleanly.
+- `scripts/patch-face-api.js` remains plain JavaScript so `postinstall` runs without requiring `tsx`.
+- Mongoose model exports are typed as `any` at export boundaries so dynamic `.populate()` and lean projections stay compatible with Mongoose 9 strict inference.
 
 ## 4. What has been made?
 
@@ -54,37 +57,39 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - `README.md`: Setup instructions, stack overview, and route prefix table.
 - `eng.traineddata`: English Tesseract OCR language data used by `prescriptionOcr.controller.js`.
 - `nodemon.json`: Tells `nodemon` to ignore `tests/`, `uploads/`, markdown files, and `face-models/`.
-- `package.json`: Dependencies, ES module config, and `dev`, `start`, `test`, `postinstall` scripts.
+- `package.json`: Dependencies, ES module config, and `dev`, `build`, `typecheck`, `start`, `test`, `postinstall` scripts.
 - `package-lock.json`: Locked npm dependency tree.
-- `server.js`: Express bootstrap, middleware, CORS, router mounts, Socket.IO init, and reminder job startup.
+- `server.ts`: Express bootstrap, middleware, CORS, router mounts, Socket.IO init, and reminder job startup.
+- `tsconfig.json`: TypeScript configuration (`NodeNext`, emits compiled JS to `dist/`).
+- `types/express.d.ts`: Global Express `Request` type augmentation (`req.user`, `req.doctor`, Multer files).
 
 ### `config/`
-- `config/cloudinary.js`: Configures Cloudinary SDK from env credentials.
-- `config/consultationPricing.js`: Static pricing map (`chat: 100`, `voice: 200`, `video: 300`).
-- `config/database.js`: Connects Mongoose to `MONGO_URI` and exits on failure.
+- `config/cloudinary.ts`: Configures Cloudinary SDK from env credentials.
+- `config/consultationPricing.ts`: Static pricing map (`chat: 100`, `voice: 200`, `video: 300`).
+- `config/database.ts`: Connects Mongoose to `MONGO_URI` and exits on failure.
 
 ### `controllers/`
-- `controllers/admin.controller.js`: Hospital admin stats, users, doctors, appointments, reports, emergencies, transactions, and audit logs.
-- `controllers/ambulance.controller.js`: Ambulance CRUD for admins and super admins.
-- `controllers/appointment.controller.js`: Appointment creation, availability/break checks, listing, rescheduling, approval, cancellation, deletion, and doctor patient views.
-- `controllers/auth.controller.js`: Registration (patient/doctor/hospital), OTP verify/resend, login, token refresh, `getMe`, password reset/change, profile/avatar/emergency profile, doctor re-verification.
-- `controllers/chat.controller.js`: Consultation chat creation/requests, doctor acceptance, messaging, seen flags, follow-ups, delete, and end-consultation draft report.
-- `controllers/doctor.controller.js`: Public approved doctor list, specialization normalization, doctor lookup, doctor transactions, and doctor dashboard stats.
-- `controllers/emergency.controller.js`: Guest and patient SOS creation, nearest-doctor lookup, listing, and status updates.
-- `controllers/emergencyScan.controller.js`: Emergency face scan matching, role-tiered responses, and `ScanAuditLog` writes.
-- `controllers/healthVitals.controller.js`: Record and fetch patient vitals (latest and history).
-- `controllers/medicineOrder.controller.js`: Medicine orders, stock validation/deduction, discount pricing, status lifecycle, and delete refunds.
-- `controllers/medicineReminder.controller.js`: Patient medicine reminder CRUD and status updates (mounted at `/api/medicines`).
-- `controllers/medicineStock.controller.js`: Pharmacy stock CRUD and add/subtract/set adjustments.
-- `controllers/notification.controller.js`: List, mark read, mark all read, and delete notifications.
-- `controllers/patientActivity.controller.js`: 7-day patient activity aggregation across logs, appointments, reminders, vitals, and reports.
-- `controllers/payment.controller.js`: Simulated checkout URL, webhook handling, and consultation tier access payments.
-- `controllers/prescriptionOcr.controller.js`: Image preprocessing, Tesseract OCR, and Gemini/Groq Vision fallback parsing prescriptions to JSON.
-- `controllers/report.controller.js`: Report draft creation, editing, approval/sending, deletion, and chat-based lookup.
-- `controllers/superAdmin.controller.js`: Admin CRUD, hospital/doctor verification, emergency dispatch control, analytics, support ticket listing, and platform settings.
-- `controllers/supportTicket.controller.js`: Ticket creation, ownership-checked deletion, admin listing, status updates, and replies.
-- `controllers/symptomChecker.controller.js`: Multi-turn AI symptom assessment and triage with Gemini/Groq failover.
-- `controllers/upload.controller.js`: Upload handlers (`uploadMedia`, `uploadSymptomImage`) with Cloudinary or local `/uploads` fallback.
+- `controllers/admin.controller.ts`: Hospital admin stats, users, doctors, appointments, reports, emergencies, transactions, and audit logs.
+- `controllers/ambulance.controller.ts`: Ambulance CRUD for admins and super admins.
+- `controllers/appointment.controller.ts`: Appointment creation, availability/break checks, listing, rescheduling, approval, cancellation, deletion, and doctor patient views.
+- `controllers/auth.controller.ts`: Registration (patient/doctor/hospital), OTP verify/resend, login, token refresh, `getMe`, password reset/change, profile/avatar/emergency profile, doctor re-verification.
+- `controllers/chat.controller.ts`: Consultation chat creation/requests, doctor acceptance, messaging, seen flags, follow-ups, delete, and end-consultation draft report.
+- `controllers/doctor.controller.ts`: Public approved doctor list, specialization normalization, doctor lookup, doctor transactions, and doctor dashboard stats.
+- `controllers/emergency.controller.ts`: Guest and patient SOS creation, nearest-doctor lookup, listing, and status updates.
+- `controllers/emergencyScan.controller.ts`: Emergency face scan matching, role-tiered responses, and `ScanAuditLog` writes.
+- `controllers/healthVitals.controller.ts`: Record and fetch patient vitals (latest and history).
+- `controllers/medicineOrder.controller.ts`: Medicine orders, stock validation/deduction, discount pricing, status lifecycle, and delete refunds.
+- `controllers/medicineReminder.controller.ts`: Patient medicine reminder CRUD and status updates (mounted at `/api/medicines`).
+- `controllers/medicineStock.controller.ts`: Pharmacy stock CRUD and add/subtract/set adjustments.
+- `controllers/notification.controller.ts`: List, mark read, mark all read, and delete notifications.
+- `controllers/patientActivity.controller.ts`: 7-day patient activity aggregation across logs, appointments, reminders, vitals, and reports.
+- `controllers/payment.controller.ts`: Simulated checkout URL, webhook handling, and consultation tier access payments.
+- `controllers/prescriptionOcr.controller.ts`: Image preprocessing, Tesseract OCR, and Gemini/Groq Vision fallback parsing prescriptions to JSON.
+- `controllers/report.controller.ts`: Report draft creation, editing, approval/sending, deletion, and chat-based lookup.
+- `controllers/superAdmin.controller.ts`: Admin CRUD, hospital/doctor verification, emergency dispatch control, analytics, support ticket listing, and platform settings.
+- `controllers/supportTicket.controller.ts`: Ticket creation, ownership-checked deletion, admin listing, status updates, and replies.
+- `controllers/symptomChecker.controller.ts`: Multi-turn AI symptom assessment and triage with Gemini/Groq failover.
+- `controllers/upload.controller.ts`: Upload handlers (`uploadMedia`, `uploadSymptomImage`) with Cloudinary or local `/uploads` fallback.
 
 ### `face-models/`
 - `face-models/face_landmark_68_model-shard1`: Binary weights for 68-point facial landmark detection.
@@ -99,77 +104,77 @@ Backend REST API and real-time server for MediAI, connecting patients, doctors, 
 - `face-models/tiny_face_detector_model-weights_manifest.json`: Weight manifest for Tiny Face Detector.
 
 ### `jobs/`
-- `jobs/videoCallReminderJob.js`: 30-second interval checking upcoming video consultations and sending DB + socket reminders.
+- `jobs/videoCallReminderJob.ts`: 30-second interval checking upcoming video consultations and sending DB + socket reminders.
 
 ### `middleware/`
-- `middleware/auth.middleware.js`: Verifies JWT bearer token and attaches `req.user` / `req.doctor`.
-- `middleware/error.middleware.js`: Express JSON error formatter.
-- `middleware/rateLimiter.middleware.js`: Guest SOS limiter, login lockout helpers, and route rate limiters for OTP/reset endpoints.
-- `middleware/role.middleware.js`: `authorize(...roles)` RBAC middleware.
-- `middleware/upload.middleware.js`: Multer disk upload config writing to `uploads/`.
+- `middleware/auth.middleware.ts`: Verifies JWT bearer token and attaches `req.user` / `req.doctor`.
+- `middleware/error.middleware.ts`: Express JSON error formatter.
+- `middleware/rateLimiter.middleware.ts`: Guest SOS limiter, login lockout helpers, and route rate limiters for OTP/reset endpoints.
+- `middleware/role.middleware.ts`: `authorize(...roles)` RBAC middleware.
+- `middleware/upload.middleware.ts`: Multer disk upload config writing to `uploads/`.
 
 ### `models/`
-- `models/Ambulance.js`: Ambulance fleet schema (plate, driver, status, location).
-- `models/Appointment.js`: Appointment schema, schedule, payment status, and reschedule state.
-- `models/AuditLog.js`: Actor/action/target audit trail schema.
-- `models/Chat.js`: Consultation chat schema, messages, seen flags, features, and call times.
-- `models/Doctor.js`: Doctor profile, credentials, verification status, break schedule, and online status.
-- `models/EmergencyCase.js`: Guest and patient SOS case schema with location and dispatch status.
-- `models/HealthVitals.js`: Patient vitals record schema.
-- `models/MedicineOrder.js`: Pharmacy order line items, discount totals, payment, and delivery status.
-- `models/MedicineReminder.js`: Patient medication reminder schema.
-- `models/MedicineStock.js`: Pharmacy inventory item schema.
-- `models/Notification.js`: User/doctor notification schema with required route field.
-- `models/Report.js`: Clinical report schema linked to patient, doctor, and chat.
-- `models/ScanAuditLog.js`: Audit record for face-scan requests and match levels.
-- `models/SupportTicket.js`: Support ticket schema with `createdBy`, status, and admin replies.
-- `models/Transaction.js`: Payment transaction ledger schema.
-- `models/User.js`: Patient, hospital admin, and super admin schema with bcrypt hashing hook and encrypted face embedding field.
+- `models/Ambulance.ts`: Ambulance fleet schema (plate, driver, status, location).
+- `models/Appointment.ts`: Appointment schema, schedule, payment status, and reschedule state.
+- `models/AuditLog.ts`: Actor/action/target audit trail schema.
+- `models/Chat.ts`: Consultation chat schema, messages, seen flags, features, and call times.
+- `models/Doctor.ts`: Doctor profile, credentials, verification status, break schedule, and online status.
+- `models/EmergencyCase.ts`: Guest and patient SOS case schema with location and dispatch status.
+- `models/HealthVitals.ts`: Patient vitals record schema.
+- `models/MedicineOrder.ts`: Pharmacy order line items, discount totals, payment, and delivery status.
+- `models/MedicineReminder.ts`: Patient medication reminder schema.
+- `models/MedicineStock.ts`: Pharmacy inventory item schema.
+- `models/Notification.ts`: User/doctor notification schema with required route field.
+- `models/Report.ts`: Clinical report schema linked to patient, doctor, and chat.
+- `models/ScanAuditLog.ts`: Audit record for face-scan requests and match levels.
+- `models/SupportTicket.ts`: Support ticket schema with `createdBy`, status, and admin replies.
+- `models/Transaction.ts`: Payment transaction ledger schema.
+- `models/User.ts`: Patient, hospital admin, and super admin schema with bcrypt hashing hook and encrypted face embedding field.
 
 ### `routes/`
-- `routes/admin.routes.js`: `/api/admin/*` endpoints.
-- `routes/ai.routes.js`: `/api/ai/*` endpoints (`symptom-check`, `upload-symptom-image`, `prescription-ocr`).
-- `routes/ambulance.routes.js`: `/api/ambulances/*` endpoints.
-- `routes/appointment.routes.js`: `/api/appointments/*` endpoints.
-- `routes/auth.routes.js`: `/api/auth/*` endpoints.
-- `routes/chat.routes.js`: `/api/chats/*` endpoints.
-- `routes/doctor.routes.js`: `/api/doctors/*` endpoints.
-- `routes/emergency.routes.js`: `/api/emergency/*` endpoints.
-- `routes/healthVitals.routes.js`: `/api/patient/vitals/*` endpoints.
-- `routes/medicineOrder.routes.js`: `/api/medicine-orders/*` endpoints.
-- `routes/medicineReminder.routes.js`: `/api/medicines/*` endpoints.
-- `routes/medicineStock.routes.js`: `/api/medicine-stock/*` endpoints.
-- `routes/notification.routes.js`: `/api/notifications/*` endpoints.
-- `routes/patientActivity.routes.js`: `/api/patient/activity/*` endpoints.
-- `routes/payment.routes.js`: `/api/payment/*` endpoints.
-- `routes/report.routes.js`: `/api/reports/*` endpoints.
-- `routes/superAdmin.routes.js`: `/api/super-admin/*` endpoints.
-- `routes/supportTicket.routes.js`: `/api/support-tickets/*` endpoints.
-- `routes/upload.routes.js`: Authenticated `POST /api/uploads` endpoint for patient record media.
+- `routes/admin.routes.ts`: `/api/admin/*` endpoints.
+- `routes/ai.routes.ts`: `/api/ai/*` endpoints (`symptom-check`, `upload-symptom-image`, `prescription-ocr`).
+- `routes/ambulance.routes.ts`: `/api/ambulances/*` endpoints.
+- `routes/appointment.routes.ts`: `/api/appointments/*` endpoints.
+- `routes/auth.routes.ts`: `/api/auth/*` endpoints.
+- `routes/chat.routes.ts`: `/api/chats/*` endpoints.
+- `routes/doctor.routes.ts`: `/api/doctors/*` endpoints.
+- `routes/emergency.routes.ts`: `/api/emergency/*` endpoints.
+- `routes/healthVitals.routes.ts`: `/api/patient/vitals/*` endpoints.
+- `routes/medicineOrder.routes.ts`: `/api/medicine-orders/*` endpoints.
+- `routes/medicineReminder.routes.ts`: `/api/medicines/*` endpoints.
+- `routes/medicineStock.routes.ts`: `/api/medicine-stock/*` endpoints.
+- `routes/notification.routes.ts`: `/api/notifications/*` endpoints.
+- `routes/patientActivity.routes.ts`: `/api/patient/activity/*` endpoints.
+- `routes/payment.routes.ts`: `/api/payment/*` endpoints.
+- `routes/report.routes.ts`: `/api/reports/*` endpoints.
+- `routes/superAdmin.routes.ts`: `/api/super-admin/*` endpoints.
+- `routes/supportTicket.routes.ts`: `/api/support-tickets/*` endpoints.
+- `routes/upload.routes.ts`: Authenticated `POST /api/uploads` endpoint for patient record media.
 
 ### `scripts/`
-- `scripts/download-face-models.js`: Downloads pretrained `face-api.js` weights into `face-models/`.
+- `scripts/download-face-models.ts`: Downloads pretrained `face-api.js` weights into `face-models/`.
 - `scripts/patch-face-api.js`: Postinstall patch switching `@vladmandic/face-api` Node bundle from `tfjs-node` to pure `@tensorflow/tfjs`.
 
 ### `services/`
-- `services/faceRecognition.service.js`: Loads `face-models/`, extracts 128-d embeddings, and calculates cosine similarity.
+- `services/faceRecognition.service.ts`: Loads `face-models/`, extracts 128-d embeddings, and calculates cosine similarity.
 
 ### `sockets/`
-- `sockets/socketServer.js`: Socket.IO initialization with JWT auth, role/ownership-checked room joins and signaling targets, WebRTC signaling, typing indicators, and personal-room call routing.
+- `sockets/socketServer.ts`: Socket.IO initialization with JWT auth, role/ownership-checked room joins and signaling targets, WebRTC signaling, typing indicators, and personal-room call routing.
 
 ### `tests/`
-- `tests/api.test.js`: End-to-end API, MongoDB (`mediai_test`), and Socket.IO test suite.
-- `tests/unit.test.js`: Unit tests for distance, OTP, encryption, JWT, pricing, AI routing, cosine similarity, email mock, and doctor status.
+- `tests/api.test.ts`: End-to-end API, MongoDB (`mediai_test`), and Socket.IO test suite.
+- `tests/unit.test.ts`: Unit tests for distance, OTP, encryption, JWT, pricing, AI routing, cosine similarity, email mock, and doctor status.
 
 ### `utils/`
-- `utils/aiClient.js`: Selects Google Gemini or Groq client/model via OpenAI-compatible SDK.
-- `utils/auditLogger.js`: Writes audit log entries without failing the calling request.
-- `utils/calculateDistance.js`: Haversine distance in kilometers.
-- `utils/doctorStatus.js`: Computes `available`, `busy`, or `break` from active chats and break schedules.
-- `utils/encryption.js`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
-- `utils/generateToken.js`: Signs 15m access JWTs and 30d refresh JWTs.
-- `utils/otp.js`: Generates 6-digit OTP strings and 10-minute expiry timestamps.
-- `utils/sendEmail.js`: Sends email via Gmail OAuth2 or logs mock output when OAuth env is unset.
+- `utils/aiClient.ts`: Selects Google Gemini or Groq client/model via OpenAI-compatible SDK.
+- `utils/auditLogger.ts`: Writes audit log entries without failing the calling request.
+- `utils/calculateDistance.ts`: Haversine distance in kilometers.
+- `utils/doctorStatus.ts`: Computes `available`, `busy`, or `break` from active chats and break schedules.
+- `utils/encryption.ts`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
+- `utils/generateToken.ts`: Signs 15m access JWTs and 30d refresh JWTs.
+- `utils/otp.ts`: Generates 6-digit OTP strings and 10-minute expiry timestamps.
+- `utils/sendEmail.ts`: Sends email via Gmail OAuth2 or logs mock output when OAuth env is unset.
 
 ## 6. Which features are used?
 

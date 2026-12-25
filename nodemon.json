@@ -1,3 +1,18 @@
 {
-  "ignore": ["tests/*", "uploads/*", "*.md", "face-models/*"]
+  "watch": [
+    "server.ts",
+    "config",
+    "controllers",
+    "jobs",
+    "middleware",
+    "models",
+    "routes",
+    "services",
+    "sockets",
+    "types",
+    "utils"
+  ],
+  "ext": "ts,json",
+  "exec": "tsx server.ts",
+  "ignore": ["tests/*", "uploads/*", "*.md", "face-models/*", "dist/*"]
 }
