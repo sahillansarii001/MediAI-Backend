@@ -1,5 +1,5 @@
 import express from 'express';
-import upload from '../middleware/upload.middleware.js';
+import upload, { validateUploadedFiles } from '../middleware/upload.middleware.js';
 import { createDraftReport, getPatientReports, getDoctorReports, editReport, updateReportStatus, deleteReport, getReportByChatId, uploadFile } from '../controllers/report.controller.js';
 import { protect } from '../middleware/auth.middleware.js';
 import { authorize } from '../middleware/role.middleware.js';
@@ -20,6 +20,6 @@ router.route('/:id')
     .delete(deleteReport);
 
 router.put('/:id/status', authorize('doctor'), updateReportStatus);
-router.post('/:id/upload', authorize('doctor'), upload.single('file'), uploadFile);
+router.post('/:id/upload', authorize('doctor'), upload.single('file'), validateUploadedFiles, uploadFile);
 
 export default router;

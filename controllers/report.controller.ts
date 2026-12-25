@@ -78,9 +78,15 @@ export const editReport = async (req, res, next) => {
             return res.status(403).json({ success: false, message: 'Not authorized to edit this report' });
         }
         
+        const editableFields = ['title', 'summary', 'prescription', 'content', 'assessment', 'plan', 'prescriptionImage', 'reportUploads'];
+        const updateData: Record<string, any> = { status: 'Edited' };
+        for (const field of editableFields) {
+            if (req.body[field] !== undefined) updateData[field] = req.body[field];
+        }
+
         report = await Report.findByIdAndUpdate(
             req.params.id, 
-            { ...req.body, status: 'Edited' }, 
+            updateData, 
             { new: true, runValidators: true }
         );
         

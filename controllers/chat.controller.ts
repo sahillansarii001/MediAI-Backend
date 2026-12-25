@@ -19,9 +19,12 @@ export const createChat = async (req, res, next) => {
         if (req.user.role === 'patient' && String(appointment.patient) !== String(req.user._id)) {
             return res.status(403).json({ success: false, message: 'Not authorized to create a chat for this appointment' });
         }
+        if (req.user.role === 'doctor' && String(appointment.doctor) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Not authorized to create a chat for this appointment' });
+        }
 
-        // Ensure patient has paid for chat consultation
-        if (!req.user.consultationAccess?.chat) {
+        // A paid appointment includes chat access. Otherwise the patient must pay for chat consultation.
+        if (req.user.role === 'patient' && !req.user.consultationAccess?.chat && appointment.paymentStatus !== 'paid') {
             return res.status(403).json({ success: false, message: 'Please pay for chat consultation first' });
         }
 

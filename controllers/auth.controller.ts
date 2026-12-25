@@ -5,9 +5,16 @@ import { computeDoctorStatus } from "../utils/doctorStatus.js";
 import {
   generateAccessToken,
   generateRefreshToken,
+  hashToken,
 } from "../utils/generateToken.js";
+import {
+  REFRESH_COOKIE,
+  setRefreshCookie,
+  clearRefreshCookie,
+} from "../utils/authCookies.js";
 import crypto from "crypto";
 import sendEmail from "../utils/sendEmail.js";
+import { generateOTP } from "../utils/otp.js";
 import { isLoginLocked, recordLoginFailure, clearLoginFailures } from "../middleware/rateLimiter.middleware.js";
 import Notification from "../models/Notification.js";
 import { getFaceEmbedding } from "../services/faceRecognition.service.js";
@@ -35,9 +42,6 @@ const uploadToCloudinary = async (file, folder = "avatars") => {
     return file.filename; // fallback
   }
 };
-// Helper to generate OTP
-const generateOtp = () =>
-  Math.floor(100000 + Math.random() * 900000).toString();
 
 const getOtpTemplate = (otp) => `
 <div style="font-family: Arial, sans-serif; padding: 20px; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px;">
@@ -53,20 +57,25 @@ const getOtpTemplate = (otp) => `
 </div>
 `;
 
-// Helper to send token response
-const sendTokenResponse = (user, statusCode, res, isDoctor = false) => {
-  const token = generateAccessToken(user._id, user.role);
-  const refreshToken = generateRefreshToken(user._id, user.role);
+// Helper to issue an access token and store the refresh token in an httpOnly cookie
+const sendTokenResponse = async (user, statusCode, res, isDoctor = false) => {
+  const role = isDoctor ? "doctor" : user.role;
+  const tokenVersion = user.tokenVersion || 0;
+  const token = generateAccessToken(user._id, role, tokenVersion);
+  const refreshToken = generateRefreshToken(user._id, role, tokenVersion);
+
+  user.refreshTokenHash = hashToken(refreshToken);
+  await user.save({ validateBeforeSave: false });
+  setRefreshCookie(res, refreshToken);
 
   const responseData: Record<string, any> = {
     success: true,
     _id: user._id,
     fullName: user.fullName,
     email: user.email,
-    role: user.role,
+    role,
     mustChangePassword: user.mustChangePassword || false,
     token,
-    refreshToken,
   };
 
   if (isDoctor) {
@@ -106,13 +115,13 @@ export const registerPatient = async (req, res, next) => {
     let userExists = await User.findOne({ email });
     const doctorExists = await Doctor.findOne({ email });
 
-    if (doctorExists) {
+    if (doctorExists || userExists) {
       return res
         .status(400)
         .json({ success: false, message: "Email already registered" });
     }
 
-    const otp = generateOtp();
+    const otp = generateOTP();
     const otpExpire = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
 
     let user;
@@ -223,9 +232,6 @@ export const registerPatient = async (req, res, next) => {
     }
 
     try {
-      console.log(
-        `[Patient Registration] Generated OTP for ${user.email}: ${otp}`,
-      );
       await sendEmail({
         email: user.email,
         subject: "MediAI - Verify Your Email",
@@ -529,9 +535,13 @@ export const verifyOtp = async (req, res, next) => {
         .json({ success: false, message: "User not found" });
     }
 
-    // If user is already verified and has no pending OTP, return existing session
-    if (user.isVerified && (!user.otp || user.otp === '')) {
-      return sendTokenResponse(user, 200, res, isDoctor);
+    const isSuspended = isDoctor
+      ? user.accountStatus === "suspended"
+      : user.isActive === false;
+    if (isSuspended) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Account is suspended" });
     }
 
     if (!user.otp || String(user.otp).trim() !== String(otp).trim()) {
@@ -546,8 +556,10 @@ export const verifyOtp = async (req, res, next) => {
         });
     }
 
-    // Mark as verified and clear OTP fields
-    user.isVerified = true;
+    // Mark as verified (if not already) and clear OTP fields
+    if (!user.isVerified) {
+      user.isVerified = true;
+    }
     user.otp = undefined;
     user.otpExpire = undefined;
     // For doctors, ensure account status is active after verification
@@ -571,7 +583,7 @@ export const verifyOtp = async (req, res, next) => {
       );
       await Promise.all(notifPromises);
     }
-    sendTokenResponse(user, 200, res, isDoctor);
+    await sendTokenResponse(user, 200, res, isDoctor);
   } catch (error) {
     next(error);
   }
@@ -610,7 +622,7 @@ export const resendOtp = async (req, res, next) => {
         .json({ success: false, message: "User is already verified" });
     }
 
-    const otp = generateOtp();
+    const otp = generateOTP();
     const otpExpire = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
 
     user.otp = otp;
@@ -734,7 +746,7 @@ export const login = async (req, res, next) => {
     }
 
     const loginKey = email;
-    if (isLoginLocked(loginKey)) {
+    if (await isLoginLocked(loginKey)) {
       return res.status(429).json({
         success: false,
         message: "Too many failed login attempts. Please try again in 15 minutes.",
@@ -792,7 +804,7 @@ export const login = async (req, res, next) => {
 
     if (!user) {
       console.log("[Login] User not found or role mismatch");
-      recordLoginFailure(loginKey);
+      await recordLoginFailure(loginKey);
       return res
         .status(401)
         .json({ success: false, message: "Invalid credentials" });
@@ -802,12 +814,12 @@ export const login = async (req, res, next) => {
     const isMatch = await user.matchPassword(password);
     if (!isMatch) {
       console.log("[Login] Password mismatch");
-      recordLoginFailure(loginKey);
+      await recordLoginFailure(loginKey);
       return res
         .status(401)
         .json({ success: false, message: "Invalid credentials" });
     }
-    clearLoginFailures(loginKey);
+    await clearLoginFailures(loginKey);
 
     // Removed admin access code check to allow simple credential login
 
@@ -834,7 +846,7 @@ export const login = async (req, res, next) => {
 
       if (canVerify) {
         // Automatically generate and send a new OTP since there is no resend button on login UI
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const otp = generateOTP();
         user.otp = otp;
         user.otpExpire = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
         await user.save({ validateBeforeSave: false });
@@ -861,8 +873,29 @@ export const login = async (req, res, next) => {
       });
     }
 
-    console.log(`[Login] Success: ${user.email} logged in as ${user.role}`);
-    sendTokenResponse(user, 200, res, isDoctor);
+    // Send OTP for login confirmation
+    const otp = generateOTP();
+    user.otp = otp;
+    user.otpExpire = new Date(Date.now() + 10 * 60 * 1000);
+    await user.save({ validateBeforeSave: false });
+
+    try {
+      await sendEmail({
+        email: user.email,
+        subject: 'MediAI - Login Verification Code',
+        message: `Hello,\n\nYour login verification code is: ${otp}\n\nThis code will expire in 10 minutes.\n\nBest regards,\nThe MediAI Team`,
+        html: getOtpTemplate(otp),
+      });
+    } catch (error) {
+      console.error('Email sending failed during login', error);
+    }
+
+    console.log(`[Login] OTP sent to ${user.email}`);
+    return res.status(401).json({
+      success: false,
+      message: 'An OTP has been sent to your email. Please verify to log in.',
+      requireOtp: true,
+    });
   } catch (error) {
     console.error("[Login] Error:", error);
     next(error);
@@ -874,7 +907,12 @@ export const login = async (req, res, next) => {
 // @access  Public
 export const forgotPassword = async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const email = String(req.body.email || "").toLowerCase().trim();
+    if (!email) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Please provide email" });
+    }
 
     let user = await User.findOne({ email });
     let isDoctor = false;
@@ -890,35 +928,27 @@ export const forgotPassword = async (req, res, next) => {
         .json({ success: false, message: "There is no user with that email" });
     }
 
-    // Get reset token
-    const resetToken = crypto.randomBytes(20).toString("hex");
-
-    // Hash token and set to resetPasswordToken field
-    user.resetPasswordToken = crypto
-      .createHash("sha256")
-      .update(resetToken)
-      .digest("hex");
-
-    // Set expire
-    user.resetPasswordExpire = Date.now() + 10 * 60 * 1000; // 10 mins
-
+    // Generate OTP for password reset
+    const otp = generateOTP();
+    user.otp = otp;
+    user.otpExpire = new Date(Date.now() + 10 * 60 * 1000);
     await user.save({ validateBeforeSave: false });
 
-    const isProduction = process.env.NODE_ENV === "production";
-    if (!isProduction) {
-      console.log(`[FORGOT PASSWORD] Token for ${email}: ${resetToken}`);
+    try {
+      await sendEmail({
+        email,
+        subject: "MediAI - Password Reset OTP",
+        message: `Hello,\n\nYour password reset OTP is: ${otp}\n\nThis code will expire in 10 minutes.\n\nBest regards,\nThe MediAI Team`,
+        html: getOtpTemplate(otp),
+      });
+    } catch (emailError) {
+      console.error("Password reset email failed:", emailError);
     }
 
-    const response: Record<string, any> = {
+    res.status(200).json({
       success: true,
-      message: isProduction
-        ? "If the email exists, a password reset link has been sent."
-        : "Password reset token generated (development mode only).",
-    };
-    if (!isProduction) {
-      response.token = resetToken;
-    }
-    res.status(200).json(response);
+      message: "OTP sent to your email for password reset.",
+    });
   } catch (error) {
     next(error);
   }
@@ -929,6 +959,12 @@ export const forgotPassword = async (req, res, next) => {
 // @access  Public
 export const resetPassword = async (req, res, next) => {
   try {
+    if (typeof req.body.password !== "string" || req.body.password.length < 6) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Password must be at least 6 characters" });
+    }
+
     // Get hashed token
     const resetPasswordToken = crypto
       .createHash("sha256")
@@ -953,16 +989,69 @@ export const resetPassword = async (req, res, next) => {
         .json({ success: false, message: "Invalid or expired token" });
     }
 
-    // Set new password
+    // Set new password and revoke all existing sessions
     user.password = req.body.password;
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
     user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.set("refreshTokenHash", undefined);
     await user.save();
+    clearRefreshCookie(res);
 
     res
       .status(200)
       .json({ success: true, message: "Password reset successful" });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Reset Password using OTP
+// @route   POST /api/auth/reset-password-otp
+// @access  Public
+export const resetPasswordWithOtp = async (req, res, next) => {
+  try {
+    const email = String(req.body.email || "").toLowerCase().trim();
+    const otp = String(req.body.otp || "").trim();
+    const password = req.body.password;
+
+    if (!email || !otp || !password) {
+      return res.status(400).json({ success: false, message: "Email, OTP, and password are required" });
+    }
+    if (typeof password !== "string" || password.length < 6) {
+      return res.status(400).json({ success: false, message: "Password must be at least 6 characters" });
+    }
+
+    let user = await User.findOne({ email });
+    let isDoctor = false;
+    if (!user) {
+      user = await Doctor.findOne({ email });
+      isDoctor = true;
+    }
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    if (!user.otp || String(user.otp).trim() !== otp) {
+      return res.status(400).json({ success: false, message: "Invalid OTP" });
+    }
+    if (user.otpExpire < new Date()) {
+      return res.status(400).json({ success: false, message: "OTP has expired. Please request a new one." });
+    }
+
+    user.password = password;
+    user.otp = undefined;
+    user.otpExpire = undefined;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+    user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.set("refreshTokenHash", undefined);
+    await user.save();
+    clearRefreshCookie(res);
+
+    res.status(200).json({ success: true, message: "Password reset successful" });
   } catch (error) {
     next(error);
   }
@@ -974,6 +1063,16 @@ export const resetPassword = async (req, res, next) => {
 export const changePassword = async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = req.body;
+    if (!currentPassword) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Current password is required" });
+    }
+    if (typeof newPassword !== "string" || newPassword.length < 6) {
+      return res
+        .status(400)
+        .json({ success: false, message: "New password must be at least 6 characters" });
+    }
 
     let user;
     if (req.user.role === "doctor") {
@@ -998,7 +1097,10 @@ export const changePassword = async (req, res, next) => {
 
     user.password = newPassword;
     user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.set("refreshTokenHash", undefined);
     await user.save();
+    clearRefreshCookie(res);
 
     res
       .status(200)
@@ -1144,7 +1246,7 @@ export const updateProfile = async (req, res, next) => {
       user.email = emailLower;
     }
 
-    await user.save({ validateBeforeSave: false });
+    await user.save();
 
     let calculatedStatus = user.onlineStatus;
     if (req.user.role === "doctor") {
@@ -1297,12 +1399,12 @@ export const updateEmergencyProfile = async (req, res, next) => {
   }
 };
 
-// @desc    Refresh Access Token
+// @desc    Refresh Access Token (refresh token comes from an httpOnly cookie)
 // @route   POST /api/auth/refresh
 // @access  Public
 export const refreshAccessToken = async (req, res, next) => {
   try {
-    const { refreshToken } = req.body;
+    const refreshToken = req.cookies?.[REFRESH_COOKIE];
 
     if (!refreshToken) {
       return res
@@ -1310,38 +1412,36 @@ export const refreshAccessToken = async (req, res, next) => {
         .json({ success: false, message: "Refresh token is required" });
     }
 
-    // Verify the refresh token
     let decoded;
     try {
       const jwt = await import("jsonwebtoken");
       decoded = jwt.default.verify(refreshToken, process.env.JWT_SECRET);
     } catch (err) {
+      clearRefreshCookie(res);
       return res
         .status(401)
         .json({ success: false, message: "Invalid or expired refresh token" });
     }
 
     if (!decoded.isRefreshToken) {
+      clearRefreshCookie(res);
       return res
         .status(401)
         .json({ success: false, message: "Invalid token type" });
     }
 
-    // Make sure user still exists and account is active
-    let user;
-    if (decoded.role === "doctor") {
-      user = await Doctor.findById(decoded.id);
-    } else {
-      user = await User.findById(decoded.id);
-    }
+    const isDoctor = decoded.role === "doctor";
+    const user = isDoctor
+      ? await Doctor.findById(decoded.id).select("+refreshTokenHash")
+      : await User.findById(decoded.id).select("+refreshTokenHash");
 
     if (!user) {
+      clearRefreshCookie(res);
       return res
         .status(401)
         .json({ success: false, message: "User not found" });
     }
 
-    const isDoctor = decoded.role === "doctor";
     const accountStatus = isDoctor
       ? user.accountStatus
       : user.isActive
@@ -1354,17 +1454,63 @@ export const refreshAccessToken = async (req, res, next) => {
         .json({ success: false, message: "Account is suspended" });
     }
 
-    // Generate new tokens
-    const { generateAccessToken, generateRefreshToken } =
-      await import("../utils/generateToken.js");
-    const newToken = generateAccessToken(user._id, user.role);
-    const newRefreshToken = generateRefreshToken(user._id, user.role);
+    if ((decoded.tv ?? 0) !== (user.tokenVersion ?? 0)) {
+      clearRefreshCookie(res);
+      return res
+        .status(401)
+        .json({ success: false, message: "Session is no longer valid" });
+    }
+
+    if (!user.refreshTokenHash || user.refreshTokenHash !== hashToken(refreshToken)) {
+      clearRefreshCookie(res);
+      return res
+        .status(401)
+        .json({ success: false, message: "Refresh token is no longer valid" });
+    }
+
+    // Rotate the refresh token. The old cookie is no longer accepted after this call.
+    const role = isDoctor ? "doctor" : user.role;
+    const tokenVersion = user.tokenVersion || 0;
+    const newToken = generateAccessToken(user._id, role, tokenVersion);
+    const newRefreshToken = generateRefreshToken(user._id, role, tokenVersion);
+    user.refreshTokenHash = hashToken(newRefreshToken);
+    await user.save({ validateBeforeSave: false });
+    setRefreshCookie(res, newRefreshToken);
 
     res.status(200).json({
       success: true,
       token: newToken,
-      refreshToken: newRefreshToken,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Logout and revoke all sessions for this account
+// @route   POST /api/auth/logout
+// @access  Public (uses the refresh cookie)
+export const logout = async (req, res, next) => {
+  try {
+    const refreshToken = req.cookies?.[REFRESH_COOKIE];
+    if (refreshToken) {
+      try {
+        const jwt = await import("jsonwebtoken");
+        const decoded: any = jwt.default.verify(refreshToken, process.env.JWT_SECRET);
+        const isDoctor = decoded.role === "doctor";
+        const user = isDoctor
+          ? await Doctor.findById(decoded.id).select("+refreshTokenHash")
+          : await User.findById(decoded.id).select("+refreshTokenHash");
+        if (user && decoded.isRefreshToken) {
+          user.tokenVersion = (user.tokenVersion || 0) + 1;
+          user.set("refreshTokenHash", undefined);
+          await user.save({ validateBeforeSave: false });
+        }
+      } catch (_) {
+        // Invalid or expired cookie: just clear it below.
+      }
+    }
+    clearRefreshCookie(res);
+    res.status(200).json({ success: true, message: "Logged out successfully" });
   } catch (error) {
     next(error);
   }

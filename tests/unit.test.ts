@@ -5,10 +5,8 @@ import assert from 'node:assert/strict';
 process.env.JWT_SECRET = 'unit_test_secret';
 process.env.ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 // Empty strings stay in process.env so dotenv does not load real values from .env
-process.env.GOOGLE_OAUTH_EMAIL = '';
-process.env.GOOGLE_OAUTH_CLIENT_ID = '';
-process.env.GOOGLE_OAUTH_CLIENT_SECRET = '';
-process.env.GOOGLE_OAUTH_REFRESH_TOKEN = '';
+process.env.RESEND_API_KEY = '';
+process.env.RESEND_FROM_EMAIL = '';
 process.env.CLOUDINARY_CLOUD_NAME = '';
 process.env.CLOUDINARY_API_KEY = '';
 process.env.CLOUDINARY_API_SECRET = '';
@@ -167,7 +165,7 @@ describe('faceRecognition.cosineSimilarity', () => {
 });
 
 describe('sendEmail mock mode', () => {
-    test('resolves without throwing when OAuth env is missing', async () => {
+    test('resolves without throwing when Resend API key is missing', async () => {
         const sendEmail = (await import('../utils/sendEmail.js')).default;
         await assert.doesNotReject(sendEmail({ email: 'x@test.local', subject: 's', message: 'm' }));
     });
@@ -177,5 +175,45 @@ describe('doctorStatus.computeDoctorStatus', () => {
     test('returns available for missing doctor', async () => {
         const { computeDoctorStatus } = await import('../utils/doctorStatus.js');
         assert.equal(await computeDoctorStatus(null), 'available');
+    });
+});
+
+describe('auth token security helpers', () => {
+    test('access and refresh tokens carry tokenVersion; refresh tokens have unique jti', async () => {
+        const jwt = (await import('jsonwebtoken')).default;
+        const access = tokenUtils.generateAccessToken('507f1f77bcf86cd799439011', 'patient', 3);
+        const d1 = jwt.verify(access, process.env.JWT_SECRET);
+        assert.equal(d1.tv, 3);
+
+        const r1 = tokenUtils.generateRefreshToken('507f1f77bcf86cd799439011', 'patient', 3);
+        const r2 = tokenUtils.generateRefreshToken('507f1f77bcf86cd799439011', 'patient', 3);
+        const d2 = jwt.verify(r1, process.env.JWT_SECRET);
+        const d3 = jwt.verify(r2, process.env.JWT_SECRET);
+        assert.equal(d2.tv, 3);
+        assert.ok(d2.jti);
+        assert.notEqual(d2.jti, d3.jti);
+    });
+
+    test('hashToken is stable sha256 hex and differs for different tokens', () => {
+        const a = tokenUtils.hashToken('token-a');
+        const b = tokenUtils.hashToken('token-b');
+        assert.match(a, /^[a-f0-9]{64}$/);
+        assert.equal(a, tokenUtils.hashToken('token-a'));
+        assert.notEqual(a, b);
+    });
+});
+
+describe('upload content validation', () => {
+    test('accepts real image and PDF signatures and rejects spoofed files', async () => {
+        const { validateBufferContent } = await import('../middleware/upload.middleware.js');
+        const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0]);
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+        const pdf = Buffer.from('%PDF-1.4\n...');
+        assert.equal(validateBufferContent(png, 'a.png', 'image/png'), true);
+        assert.equal(validateBufferContent(jpeg, 'a.jpg', 'image/jpeg'), true);
+        assert.equal(validateBufferContent(pdf, 'a.pdf', 'application/pdf'), true);
+        assert.equal(validateBufferContent(Buffer.from('not a png'), 'fake.png', 'image/png'), false);
+        assert.equal(validateBufferContent(png, 'a.txt', 'text/plain'), false);
+        assert.equal(validateBufferContent(png, 'a.svg', 'image/svg+xml'), false);
     });
 });

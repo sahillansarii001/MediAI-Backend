@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 const doctorSchema = new mongoose.Schema({
     fullName: { type: String, required: true },
     email: { type: String, required: true, unique: true },
-    password: { type: String, required: true },
+    password: { type: String, required: true, minlength: 6 },
     role: { type: String, default: 'doctor' },
     specialization: { type: String, required: true },
     licenseNumber: { type: String, required: true },
@@ -71,6 +71,8 @@ const doctorSchema = new mongoose.Schema({
     otp: { type: String },
     otpExpire: { type: Date },
     mustChangePassword: { type: Boolean, default: false },
+    tokenVersion: { type: Number, default: 0 },
+    refreshTokenHash: { type: String, select: false },
     resetPasswordToken: String,
     resetPasswordExpire: Date
 }, { timestamps: true });

@@ -1,21 +1,34 @@
 import MedicineStock from '../models/MedicineStock.js';
 
+const ALLOWED_FIELDS = [
+    'name', 'genericName', 'category', 'mg', 'price', 'quantity', 'unit',
+    'expiryDate', 'lowStockThreshold', 'discount', 'description', 'isActive'
+];
+
+const pickAllowed = (body: Record<string, any>, allowed: string[]) => {
+    const data: Record<string, any> = {};
+    for (const field of allowed) {
+        if (body[field] !== undefined) data[field] = body[field];
+    }
+    return data;
+};
+
 // Get all medicines
-export const getAllMedicines = async (req, res) => {
+export const getAllMedicines = async (req, res, next) => {
     try {
         const medicines = await MedicineStock.find()
             .populate('addedBy', 'fullName email')
             .sort({ createdAt: -1 });
         res.status(200).json({ success: true, data: medicines });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        next(error);
     }
 };
 
 // Add new medicine
 export const addMedicine = async (req, res, next) => {
     try {
-        const medicine = await MedicineStock.create({ ...req.body, addedBy: req.user._id });
+        const medicine = await MedicineStock.create({ ...pickAllowed(req.body, ALLOWED_FIELDS), addedBy: req.user._id });
         const populated = await MedicineStock.findById(medicine._id).populate('addedBy', 'fullName email');
 
         const io = req.app.get('io');
@@ -34,7 +47,7 @@ export const addMedicine = async (req, res, next) => {
 export const updateMedicine = async (req, res, next) => {
     try {
         const medicine = await MedicineStock.findByIdAndUpdate(
-            req.params.id, req.body, { new: true, runValidators: true }
+            req.params.id, pickAllowed(req.body, ALLOWED_FIELDS), { new: true, runValidators: true }
         ).populate('addedBy', 'fullName email');
 
         if (!medicine) return res.status(404).json({ success: false, message: 'Medicine not found' });
@@ -52,7 +65,7 @@ export const updateMedicine = async (req, res, next) => {
 };
 
 // Adjust stock quantity only
-export const adjustStock = async (req, res) => {
+export const adjustStock = async (req, res, next) => {
     try {
         const { adjustment, type } = req.body; // type: 'add' | 'subtract' | 'set'
         const medicine = await MedicineStock.findById(req.params.id);
@@ -73,12 +86,12 @@ export const adjustStock = async (req, res) => {
 
         res.status(200).json({ success: true, data: medicine });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        next(error);
     }
 };
 
 // Delete medicine
-export const deleteMedicine = async (req, res) => {
+export const deleteMedicine = async (req, res, next) => {
     try {
         const medicine = await MedicineStock.findByIdAndDelete(req.params.id);
         if (!medicine) return res.status(404).json({ success: false, message: 'Medicine not found' });
@@ -91,6 +104,6 @@ export const deleteMedicine = async (req, res) => {
 
         res.status(200).json({ success: true, message: 'Medicine deleted' });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        next(error);
     }
 };

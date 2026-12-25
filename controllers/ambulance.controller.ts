@@ -31,7 +31,7 @@ export const addAmbulance = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Number plate already exists' });
         }
         console.error('addAmbulance error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -44,16 +44,21 @@ export const getAmbulances = async (req, res) => {
         res.status(200).json({ success: true, data: ambulances });
     } catch (error) {
         console.error('getAmbulances error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
 // --- Admin: Update Ambulance ---
 export const updateAmbulance = async (req, res) => {
     try {
+        const allowed = ['numberPlate', 'driverName', 'phoneNumber', 'drivingLicense', 'status', 'shift', 'region'];
+        const updates: Record<string, any> = {};
+        for (const field of allowed) {
+            if (req.body[field] !== undefined) updates[field] = req.body[field];
+        }
         const ambulance = await Ambulance.findByIdAndUpdate(
             req.params.id,
-            req.body,
+            updates,
             { new: true, runValidators: true }
         ).populate('addedBy', 'fullName email');
 
@@ -68,7 +73,7 @@ export const updateAmbulance = async (req, res) => {
         res.status(200).json({ success: true, data: ambulance });
     } catch (error) {
         console.error('updateAmbulance error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
 
@@ -87,6 +92,6 @@ export const deleteAmbulance = async (req, res) => {
         res.status(200).json({ success: true, message: 'Ambulance deleted successfully' });
     } catch (error) {
         console.error('deleteAmbulance error:', error.message);
-        res.status(500).json({ success: false, message: error.message });
+        res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
