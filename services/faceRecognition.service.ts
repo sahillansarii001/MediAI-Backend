@@ -7,7 +7,9 @@ faceapi.env.monkeyPatch({ Canvas, Image, ImageData } as any);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const modelsPath = path.join(__dirname, '..', 'face-models');
+const parentDir = path.join(__dirname, '..');
+const projectRoot = path.basename(parentDir) === 'dist' ? path.join(parentDir, '..') : parentDir;
+const modelsPath = path.join(projectRoot, 'face-models');
 
 let modelsLoaded = false;
 

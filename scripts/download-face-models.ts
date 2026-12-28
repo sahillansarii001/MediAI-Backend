@@ -5,7 +5,9 @@ import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const modelsDir = path.join(__dirname, '..', 'face-models');
+const parentDir = path.join(__dirname, '..');
+const projectRoot = path.basename(parentDir) === 'dist' ? path.join(parentDir, '..') : parentDir;
+const modelsDir = path.join(projectRoot, 'face-models');
 
 if (!fs.existsSync(modelsDir)) {
     fs.mkdirSync(modelsDir);

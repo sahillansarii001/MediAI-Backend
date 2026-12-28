@@ -38,6 +38,7 @@ import uploadRoutes from './routes/upload.routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const projectRoot = path.basename(__dirname) === 'dist' ? path.join(__dirname, '..') : __dirname;
 
 connectDatabase();
 
@@ -53,7 +54,7 @@ if (trustProxy) {
 }
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cookieParser());
-app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
+app.use('/uploads', express.static(path.join(projectRoot, 'uploads'), {
     dotfiles: 'deny',
     index: false,
     redirect: false,
