@@ -1,11 +1,14 @@
 export const REFRESH_COOKIE = 'mediai_refresh';
 
-const baseOptions = () => ({
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict' as const,
-    path: '/api/auth',
-});
+const baseOptions = () => {
+    const isProd = process.env.NODE_ENV === 'production';
+    return {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: (isProd ? 'none' : 'lax') as 'none' | 'lax',
+        path: '/api/auth',
+    };
+};
 
 export const setRefreshCookie = (res, token) => {
     res.cookie(REFRESH_COOKIE, token, {
