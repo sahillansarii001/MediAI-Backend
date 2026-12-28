@@ -15,6 +15,7 @@ import { errorHandler } from './middleware/error.middleware.js';
 import { createRateLimiter } from './middleware/rateLimiter.middleware.js';
 import { initSocketServer } from './sockets/socketServer.js';
 import { startVideoCallReminderJob } from './jobs/videoCallReminderJob.js';
+import { redactSensitive } from './utils/logSanitizer.js';
 
 import authRoutes from './routes/auth.routes.js';
 import doctorRoutes from './routes/doctor.routes.js';
@@ -65,28 +66,16 @@ app.use('/uploads', express.static(path.join(projectRoot, 'uploads'), {
 }));
 app.use(express.json({ limit: '1mb' }));
 
-const SENSITIVE_BODY_KEYS = new Set([
-    'password', 'currentPassword', 'newPassword', 'confirmPassword',
-    'otp', 'adminAccessCode', 'token', 'refreshToken', 'resetToken', 'faceEmbedding'
-]);
-const redactBody = (value: any) => {
-    if (Array.isArray(value)) return value.map(redactBody);
-    if (!value || typeof value !== 'object') return value;
-    const result: Record<string, any> = {};
-    for (const [key, entry] of Object.entries(value)) {
-        result[key] = SENSITIVE_BODY_KEYS.has(key) ? '[REDACTED]' : redactBody(entry);
-    }
-    return result;
-};
+const LOG_REQUEST_BODIES = process.env.LOG_REQUEST_BODIES === 'true';
 
 app.use((req, _res, next) => {
-    if (req.method === 'OPTIONS') {
-        console.log(`[${new Date().toISOString()}] OPTIONS ${req.url} (origin: ${req.headers.origin || 'none'})`);
-    } else {
-        console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+    if (req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
+        // Do not log query strings or request bodies: they can contain tokens, OTPs and health data.
+        const pathOnly = (req.originalUrl || req.url || '').split('?')[0];
+        console.log(`[${new Date().toISOString()}] ${req.method} ${pathOnly}`);
     }
-    if (req.method !== 'GET' && req.method !== 'OPTIONS') {
-        console.log('Body:', JSON.stringify(redactBody(req.body), null, 2));
+    if (LOG_REQUEST_BODIES && req.method !== 'GET' && req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
+        console.log('Body:', JSON.stringify(redactSensitive(req.body), null, 2));
     }
     next();
 });

@@ -176,8 +176,9 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `utils/doctorStatus.ts`: Computes `available`, `busy`, or `break` from active chats and break schedules.
 - `utils/encryption.ts`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
 - `utils/generateToken.ts`: Signs 15m access JWTs and 30d refresh JWTs.
+- `utils/logSanitizer.ts`: Masks email addresses (`maskEmail`) and redacts sensitive fields (`redactSensitive`) from backend logs.
 - `utils/otp.ts`: Generates 6-digit OTP strings and 10-minute expiry timestamps.
-- `utils/sendEmail.ts`: Sends email and OTPs via Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `EMAIL_FROM_NAME`) or logs mock output / skips in production when unset.
+- `utils/sendEmail.ts`: Sends email and OTPs via Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `EMAIL_FROM_NAME`); masks addresses and skips full previews unless `LOG_EMAIL_PREVIEW=true` outside production.
 
 ## 6. Which features are used?
 

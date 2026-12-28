@@ -13,6 +13,7 @@ import {
   clearRefreshCookie,
 } from "../utils/authCookies.js";
 import crypto from "crypto";
+import { maskEmail } from "../utils/logSanitizer.js";
 import sendEmail from "../utils/sendEmail.js";
 import { generateOTP } from "../utils/otp.js";
 import { isLoginLocked, recordLoginFailure, clearLoginFailures } from "../middleware/rateLimiter.middleware.js";
@@ -221,7 +222,7 @@ export const registerPatient = async (req, res, next) => {
               user.emergencyEnabled = true;
               await user.save();
               console.log(
-                `[Patient Registration] Background face embedding completed for ${user.email}`,
+                `[Patient Registration] Background face embedding completed for ${maskEmail(user.email)}`,
               );
             }
           } catch (err) {
@@ -279,9 +280,6 @@ export const registerDoctor = async (req, res, next) => {
     }
 
     // No OTP is generated here anymore, it's sent upon admin approval
-
-    console.log("[RegisterDoctor] req.body:", req.body);
-    console.log("[RegisterDoctor] req.files:", req.files);
 
     let degreeCertificate = "";
     let governmentId = "";
@@ -403,9 +401,6 @@ export const registerHospital = async (req, res, next) => {
         .status(400)
         .json({ success: false, message: "Email already registered" });
     }
-
-    console.log("[RegisterHospital] req.body:", req.body);
-    console.log("[RegisterHospital] req.files:", req.files);
 
     let hospitalRegistrationCertificate = "";
     let legalEntityProof = "";
@@ -736,7 +731,7 @@ export const login = async (req, res, next) => {
     if (email) email = email.toLowerCase().trim();
 
     console.log(
-      `[Login] Attempt for ${email} as ${requestedRole || "unknown"}`,
+      `[Login] Attempt for ${maskEmail(email)} as ${requestedRole || "unknown"}`,
     );
 
     if (!email || !password) {
@@ -858,7 +853,7 @@ export const login = async (req, res, next) => {
             message: `Hello,\n\nWe received a login attempt for your unverified account. Your new verification code is: ${otp}\n\nThis code will expire in 10 minutes.\n\nBest regards,\nThe MediAI Team`,
             html: getOtpTemplate(otp),
           });
-          console.log(`[Login] Resent OTP to ${user.email}`);
+          console.log(`[Login] Resent OTP to ${maskEmail(user.email)}`);
         } catch (error) {
           console.error("Email sending failed during login", error);
         }

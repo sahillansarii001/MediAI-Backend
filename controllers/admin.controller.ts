@@ -266,9 +266,6 @@ export const verifyDoctor = async (req, res) => {
             return res.status(403).json({ success: false, message: 'Only Platform Admin is authorized to verify doctors' });
         }
 
-        console.log('verifyDoctor called with ID:', req.params.id);
-        console.log('Request body:', req.body);
-
         const { status, rejectionReason } = req.body;
 
         if (!status || !['approved', 'rejected'].includes(status)) {

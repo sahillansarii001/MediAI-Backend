@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Doctor from '../models/Doctor.js';
+import { maskEmail } from '../utils/logSanitizer.js';
 
 export const protect = async (req, res, next) => {
     let token;
@@ -39,8 +40,6 @@ export const protect = async (req, res, next) => {
             // Convert to object to allow role override and prevent Mongoose "hidden" role issues
             const userObj = req.user.toObject();
             
-            console.log(`[Auth Middleware] Found user: ${userObj.email}, DB Role: ${userObj.role}, Token Role: ${decoded.role}`);
-
             // Use the current database role so role changes take effect immediately.
             if (userObj.role !== decoded.role) {
                 console.warn(`[Auth] Role mismatch! Token: ${decoded.role}, DB: ${userObj.role}. Using database role.`);
@@ -50,7 +49,7 @@ export const protect = async (req, res, next) => {
             req.user.role = userObj.role;
             req.user.id = String(userObj._id);
             
-            console.log(`[Auth] Authenticated: ${req.user.email} as ${req.user.role}`);
+            console.log(`[Auth] Authenticated: ${maskEmail(req.user.email)} as ${req.user.role}`);
             
             next();
         } catch (error) {

@@ -35,15 +35,20 @@ export const createCheckoutSession = async (req, res, next) => {
             if (!item) return res.status(404).json({ success: false, message: 'Appointment not found' });
             if (!isAdmin && !ownsItem(item)) return res.status(403).json({ success: false, message: 'Not authorized to pay for this appointment' });
             amount = item.amount || 500;
-            itemName = `Consultation with Dr. ${item.doctor.fullName}`;
+            const doctorName = String(item.doctor.fullName || '').replace(/^Dr\.?\s*/i, '');
+            itemName = `Consultation with Dr. ${doctorName}`;
         } else if (type === 'medicine_order') {
             item = await MedicineOrder.findById(itemId);
             if (!item) return res.status(404).json({ success: false, message: 'Order not found' });
             if (!isAdmin && !ownsItem(item)) return res.status(403).json({ success: false, message: 'Not authorized to pay for this order' });
-            // Calculate mock amount for medicines
-            amount = item.items.reduce((sum, i) => sum + (i.quantity * 100), 0) + 50; // 100 per medicine + 50 delivery
-            item.totalAmount = amount;
-            await item.save();
+            // Use the order total calculated from the medicine stock prices.
+            amount = item.totalAmount > 0
+                ? item.totalAmount
+                : item.items.reduce((sum, i) => sum + ((i.price || 0) * i.quantity), 0);
+            if (item.totalAmount !== amount) {
+                item.totalAmount = amount;
+                await item.save();
+            }
             itemName = `Pharmacy Order #${item._id.toString().substring(0, 8).toUpperCase()}`;
         } else if (type === 'chat') {
             item = await Chat.findById(itemId);

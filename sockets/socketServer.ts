@@ -97,18 +97,17 @@ export function initSocketServer(httpServer) {
     };
 
     io.on('connection', (socket: any) => {
-        console.log(`[Socket] Client connected: ${socket.id} (${socket.user.role})`);
+        console.log(`[Socket] Client connected (${socket.user.role})`);
 
         socket.on('joinRoom', async (room) => {
             try {
                 const allowed = await canAccessRoom(socket.user, room);
                 if (!allowed) {
                     socket.emit('joinRoomDenied', { room });
-                    console.warn(`[Socket] Denied room join: ${socket.id} -> ${room}`);
+                    console.warn(`[Socket] Denied room join for ${socket.user.role}`);
                     return;
                 }
                 socket.join(room);
-                console.log(`[Socket] Client joined room: ${room}`);
             } catch (error) {
                 console.error('[Socket] joinRoom error:', error.message);
             }
@@ -125,7 +124,7 @@ export function initSocketServer(httpServer) {
                     : String(chat.patient) === socket.user._id;
                 if (!isParticipant) return;
 
-                console.log(`[Socket] Call from ${callData.from} to room ${callData.roomToCall}`);
+                console.log(`[Socket] Call signaling handled for chat ${callData.chatId}`);
                 const incomingCallPayload = {
                     signal: callData.signalData,
                     from: callData.from,
@@ -189,7 +188,7 @@ export function initSocketServer(httpServer) {
         });
 
         socket.on('disconnect', () => {
-            console.log(`[Socket] Client disconnected: ${socket.id}`);
+            console.log(`[Socket] Client disconnected (${socket.user?.role})`);
         });
     });
 
