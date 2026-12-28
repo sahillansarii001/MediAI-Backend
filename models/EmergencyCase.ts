@@ -27,8 +27,8 @@ const emergencyCaseSchema = new mongoose.Schema({
     // Shared fields
     symptoms: { type: String },
     riskLevel: { type: String, enum: ['Low', 'Medium', 'High', 'Critical'], default: 'High' },
-    latitude: { type: Number, required: true },
-    longitude: { type: Number, required: true },
+    latitude: { type: Number, default: null },
+    longitude: { type: Number, default: null },
     accuracy: { type: Number },
 
     // Assignment workflow (Super Admin → Admin → Doctor)

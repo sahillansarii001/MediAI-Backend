@@ -105,26 +105,33 @@ export const createGuestEmergency = async (req, res, next) => {
 export const createEmergencyCase = async (req, res, next) => {
     try {
         const { symptoms, riskLevel, latitude, longitude } = req.body;
-        
+        const hasCoords =
+            typeof latitude === 'number' &&
+            Number.isFinite(latitude) &&
+            typeof longitude === 'number' &&
+            Number.isFinite(longitude);
+
         // Find approved active doctors
         const approvedDoctors = await Doctor.find({ verificationStatus: 'approved', accountStatus: 'active' });
-        
-        // Calculate distances and find nearest
-        const nearbyDoctors = approvedDoctors
-            .filter(doc => doc.location && doc.location.latitude && doc.location.longitude)
-            .map(doc => {
-                const distance = calculateDistance(latitude, longitude, doc.location.latitude, doc.location.longitude);
-                return { doctor: doc._id, distance };
-            })
-            .sort((a, b) => a.distance - b.distance)
-            .slice(0, 5); // top 5 nearest doctors
+
+        // Calculate distances and find nearest when GPS coordinates are available
+        const nearbyDoctors = hasCoords
+            ? approvedDoctors
+                .filter(doc => doc.location && doc.location.latitude && doc.location.longitude)
+                .map(doc => {
+                    const distance = calculateDistance(latitude, longitude, doc.location.latitude, doc.location.longitude);
+                    return { doctor: doc._id, distance };
+                })
+                .sort((a, b) => a.distance - b.distance)
+                .slice(0, 5)
+            : approvedDoctors.slice(0, 5).map(doc => ({ doctor: doc._id, distance: null }));
 
         const emergency = await EmergencyCase.create({
             patient: req.user._id,
             symptoms,
             riskLevel,
-            latitude,
-            longitude,
+            latitude: hasCoords ? latitude : null,
+            longitude: hasCoords ? longitude : null,
             accuracy: req.body.accuracy || 0,
             status: 'pending',
             nearestDoctors: nearbyDoctors
