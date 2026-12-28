@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
-import Tesseract from 'tesseract.js';
 import { getAIProviderConfig } from '../utils/aiClient.js';
 
 export const prescriptionOcr = async (req, res) => {
@@ -25,43 +24,16 @@ export const prescriptionOcr = async (req, res) => {
             throw new Error("QUALITY_TOO_DARK");
         }
 
-        // 2. Image Preprocessing (Orientation, Grayscale, Contrast, Blur/Sharpen)
+        // 2. Fast Image Preprocessing (Orientation, compact 1200px resize, gentle contrast, fast JPEG)
         const processedImageBuffer = await sharp(fileBuffer)
-            .resize({ width: 1600, withoutEnlargement: true }) // Resize large images to prevent Vision AI payload errors
             .rotate() // Auto-orient based on EXIF
-            .grayscale() // Convert to grayscale
-            .normalize() // Enhance global contrast
-            // CLAHE acts like adaptive thresholding to bring out text in shadows
-            .clahe({ width: 200, height: 200, maxSlope: 3 })
-            .blur(0.5) // Remove high frequency noise (Gaussian blur)
-            .sharpen({ sigma: 1.5, m1: 1, m2: 20 }) // Sharpen text edges
-            .jpeg({ quality: 80 }) // Compress for performance
+            .resize({ width: 1200, withoutEnlargement: true })
+            .normalize()
+            .jpeg({ quality: 78 })
             .toBuffer();
 
         const base64Image = processedImageBuffer.toString('base64');
         const mimeType = 'image/jpeg';
-
-        // 3. Stage 1: Tesseract OCR Pass
-        let text = '';
-        let ocrConfidence = 0;
-        try {
-            console.log('Running primary OCR (Tesseract)...');
-            
-            // Tesseract can hang on cloud servers while downloading language data.
-            // We use a 4-second timeout to force a fast fallback to Vision AI if it takes too long.
-            const tesseractPromise = Tesseract.recognize(processedImageBuffer, 'eng');
-            const timeoutPromise = new Promise((_, reject) => 
-                setTimeout(() => reject(new Error('Tesseract timeout')), 4000)
-            );
-            
-            const result: any = await Promise.race([tesseractPromise, timeoutPromise]);
-            text = result.data.text;
-            ocrConfidence = result.data.confidence;
-            console.log(`Tesseract OCR Confidence: ${ocrConfidence}%`);
-        } catch (tesseractError) {
-            console.error('Tesseract OCR skipped/crashed:', tesseractError.message);
-            // If Tesseract times out or fails entirely, ocrConfidence remains 0, triggering the fast Vision AI fallback
-        }
 
         let extracted;
         const SYSTEM_PROMPT = 'You are an advanced medical parsing AI. Return ONLY a valid JSON object strictly matching this structure:\n{\n  "doctor": "Extracted Doctor Name or null",\n  "medicines": [\n    {\n      "name": "Medicine Name",\n      "dosage": "Dosage (e.g., 500mg, 1 tablet)",\n      "frequency": "Frequency (e.g., Twice daily, TDS)",\n      "duration": "Duration (e.g., 5 days)",\n      "uncertain": false\n    }\n  ],\n  "confidence": 95\n}\n\nThe "uncertain" field should be a boolean set to true ONLY if you are not very sure about the extraction (due to messy handwriting, unusual spelling, or poor image quality).';
@@ -74,79 +46,60 @@ export const prescriptionOcr = async (req, res) => {
             return JSON.parse(cleaned);
         };
 
-        if (ocrConfidence >= 85 && text.trim().length > 10) {
-            console.log('High OCR confidence. Parsing text with active AI provider (' + activeAI.provider + ')...');
-            try {
-                const response = await activeAI.client.chat.completions.create({
-                    model: activeAI.model,
-                    messages: [
-                        { role: 'system', content: SYSTEM_PROMPT },
-                        { role: 'user', content: `Parse the following accurate OCR text extracted from a printed prescription:\n\n${text}` }
-                    ],
-                    response_format: { type: 'json_object' },
-                    max_tokens: 1024,
-                    temperature: 0.1
-                });
-                extracted = parseJsonFromResponse(response.choices[0].message.content);
-                if (extracted) {
-                    extracted.confidence = Math.min(Math.round(ocrConfidence), extracted.confidence || 95);
-                }
-            } catch (textParseError) {
-                console.warn('Text parsing failed on active model, falling back to Vision AI:', textParseError.message);
-            }
-        }
-        
-        // If OCR had low confidence, OR if OCR had high confidence but the LLM couldn't find any valid medicines (garbage text), use Vision AI
-        if (!extracted || !extracted.medicines || extracted.medicines.length === 0) {
-            console.log(`OCR text was unparseable or confidence was low (${ocrConfidence}%). Falling back to Vision AI with ${activeAI.provider}...`);
-            
-            const visionUserContent = [
-                { type: 'text', text: 'Extract doctor and medicines from this prescription. Remember to flag uncertain items.' },
-                { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Image}` } }
-            ];
+        // 3. Direct single-pass Vision AI extraction (avoids slow 4s+ Tesseract cold-start/timeout)
+        const visionUserContent = [
+            { type: 'text', text: 'Extract doctor and medicines from this prescription. Remember to flag uncertain items.' },
+            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Image}` } }
+        ];
 
-            const visionMessages: any[] = [
-                { role: 'system', content: SYSTEM_PROMPT + '\nYou are analyzing the actual prescription image. Pay close attention to messy handwriting. Use your vision capabilities to accurately identify handwritten medicine names.' },
-                { role: 'user', content: visionUserContent }
-            ];
+        const visionMessages: any[] = [
+            { role: 'system', content: SYSTEM_PROMPT + '\nYou are analyzing the actual prescription image. Pay close attention to messy handwriting. Use your vision capabilities to accurately identify printed or handwritten medicine names.' },
+            { role: 'user', content: visionUserContent }
+        ];
 
-            try {
-                const response = await activeAI.client.chat.completions.create({
+        try {
+            const response = await activeAI.client.chat.completions.create(
+                {
                     model: activeAI.model,
                     messages: visionMessages,
                     response_format: { type: 'json_object' },
                     max_tokens: 1024,
                     temperature: 0.1
-                });
-                extracted = parseJsonFromResponse(response.choices[0].message.content);
-            } catch (visionError) {
-                console.warn(`Vision AI on primary model (${activeAI.model}) failed:`, visionError.message || visionError);
-                // Attempt failover (e.g., Gemini 3.8 Flash, or Groq alternate)
-                try {
-                    const fallbackModel = activeAI.fallbackModel || 'gemini-3.8-flash';
-                    console.log(`Retrying Vision AI with fallback model: ${fallbackModel}...`);
-                    const response = await activeAI.client.chat.completions.create({
+                },
+                { timeout: 15000 }
+            );
+            extracted = parseJsonFromResponse(response.choices[0].message.content);
+        } catch (visionError) {
+            console.warn(`Vision AI on primary model (${activeAI.model}) failed:`, visionError.message || visionError);
+            try {
+                const fallbackModel = activeAI.fallbackModel || 'gemini-3.8-flash';
+                console.log(`Retrying Vision AI with fallback model: ${fallbackModel}...`);
+                const response = await activeAI.client.chat.completions.create(
+                    {
                         model: fallbackModel,
                         messages: visionMessages,
                         response_format: { type: 'json_object' },
                         max_tokens: 1024,
                         temperature: 0.1
-                    });
-                    extracted = parseJsonFromResponse(response.choices[0].message.content);
-                } catch (fallbackVisionError) {
-                    // Try alternate provider (e.g., Groq if Gemini failed, or vice versa)
-                    const alternateModel = activeAI.provider === 'Google Gemini' ? 'qwen/qwen3.8-27b' : 'gemini-3.5-flash-lite';
-                    const altAI = getAIProviderConfig(alternateModel);
-                    console.log(`Retrying Vision AI with alternate provider: ${altAI.provider} (${altAI.model})...`);
-                    const response = await altAI.client.chat.completions.create({
+                    },
+                    { timeout: 15000 }
+                );
+                extracted = parseJsonFromResponse(response.choices[0].message.content);
+            } catch (fallbackVisionError) {
+                const alternateModel = activeAI.provider === 'Google Gemini' ? 'qwen/qwen3.8-27b' : 'gemini-3.5-flash-lite';
+                const altAI = getAIProviderConfig(alternateModel);
+                console.log(`Retrying Vision AI with alternate provider: ${altAI.provider} (${altAI.model})...`);
+                const response = await altAI.client.chat.completions.create(
+                    {
                         model: altAI.model,
                         messages: visionMessages,
                         response_format: { type: 'json_object' },
                         max_tokens: 1024,
                         temperature: 0.1
-                    });
-                    extracted = parseJsonFromResponse(response.choices[0].message.content);
-                }
+                    },
+                    { timeout: 15000 }
+                );
+                extracted = parseJsonFromResponse(response.choices[0].message.content);
             }
         }
 
