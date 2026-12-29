@@ -1399,7 +1399,10 @@ describe('12. Emergency SOS and face scan', () => {
         assert.equal(r.data.data.status, 'assigned');
 
         r = await api('POST', '/emergency', { token: T.patient, body: { symptoms: 'No coords' } });
-        assert.equal(r.status, 400);
+        assert.equal(r.status, 201);
+        assert.equal(r.data.data.latitude, null);
+        assert.equal(r.data.data.longitude, null);
+        assert.ok(r.data.data.nearestDoctors.every(entry => entry.distance === null));
 
         r = await api('POST', '/emergency', { body: { symptoms: 'x', latitude: 1, longitude: 1 } });
         assert.equal(r.status, 401);
