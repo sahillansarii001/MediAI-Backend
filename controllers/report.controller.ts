@@ -89,6 +89,23 @@ export const editReport = async (req, res, next) => {
             updateData, 
             { new: true, runValidators: true }
         );
+
+        const io = req.app.get('io');
+        if (io && report) {
+            io.to(`doctor_${report.doctor}`).emit('reportUpdated', {
+                reportId: report._id,
+                chatId: report.chatId,
+                status: report.status
+            });
+            if (report.status === 'Approved' || report.status === 'Sent to Patient') {
+                io.to(`patient_${report.patient}`).emit('reportReady', {
+                    reportId: report._id,
+                    chatId: report.chatId,
+                    title: report.title,
+                    status: report.status
+                });
+            }
+        }
         
         res.status(200).json({ success: true, data: report });
     } catch (error) {
@@ -138,6 +155,7 @@ export const updateReportStatus = async (req, res, next) => {
                     status: report.status
                 };
                 io.to(`patient_${report.patient}`).emit('reportReady', payload);
+                io.to(`doctor_${report.doctor}`).emit('reportUpdated', payload);
                 if (report.chatId) {
                     io.to(`chat_${report.chatId}`).emit('reportReady', payload);
                 }

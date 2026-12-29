@@ -101,6 +101,18 @@ export function initSocketServer(httpServer) {
     io.on('connection', (socket: any) => {
         verboseLog(`[Socket] Client connected (${socket.user.role})`);
 
+        // Auto-join personal and role rooms so real-time events always reach connected clients
+        if (socket.user?.role && socket.user?._id) {
+            socket.join(`${socket.user.role}_${socket.user._id}`);
+            if (socket.user.role === 'admin' || socket.user.role === 'super_admin') {
+                socket.join('admin');
+                socket.join('admin_room');
+            }
+            if (socket.user.role === 'super_admin') {
+                socket.join('super_admin');
+            }
+        }
+
         socket.on('joinRoom', async (room) => {
             try {
                 const allowed = await canAccessRoom(socket.user, room);

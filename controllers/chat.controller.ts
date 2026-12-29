@@ -238,35 +238,32 @@ export const endConsultation = async (req, res, next) => {
 
         chat.status = 'ended';
 
-        // Auto-generate summary and clinical report using AI
+        // Auto-generate summary and clinical observations using AI (never auto-recommend medicines)
         let aiSummary = "Consultation completed. No significant chat history to summarize.";
-        let aiPrescription = "";
 
         if (chat.messages.length > 0) {
             const conversationText = chat.messages.map(m => `${m.senderModel}: ${m.content}`).join('\n');
 
             const aiPrompt = `Analyze this medical consultation between a doctor and a patient.
-            You must return strictly JSON format containing a standard consultation summary, recommended treatments/prescriptions, and a detailed AI clinical report structured exactly as:
+            You must return strictly JSON format containing a standard consultation summary and a detailed AI clinical observations report structured exactly as:
             {
               "summary": "...",
-              "prescription": "Medicines:\n1. [Medicine Name] - [Dosage] for [Duration]\n\nNearby Pharmacies to buy these medicines:\n- [Pharmacy Name 1] (at [Location/Street])\n- [Pharmacy Name 2] (at [Location/Street])",
               "aiReport": {
                 "complaint": "patient's main complaint",
                 "symptoms": "symptoms mentioned during chat",
                 "duration": "duration of symptoms if available, else 'Not specified'",
                 "severity": "severity of symptoms if available, else 'Not specified'",
-                "condition": "possible condition or diagnostic suggestions",
-                "nextSteps": "recommended clinical next steps",
+                "condition": "possible clinical assessment or diagnostic considerations",
+                "nextSteps": "recommended non-pharmacological clinical next steps or evaluation",
                 "followUp": "follow-up advice",
                 "doctorNote": "short doctor note summary to help the doctor"
               }
             }
-            
-            CRITICAL REQUIREMENT for "prescription":
-            You MUST explicitly structure the "prescription" string to contain:
-            1. Required Medicines: List each required medicine with exact dosage and duration instructions.
-            2. Nearby Medical Shops: List 2-3 specific nearby medical stores/pharmacies (with mock local pharmacy names like "MediAI Wellness Pharmacy", "Green Cross Medicals", "HealthyLife Pharmacy" and their street location) where the patient can purchase these medicines.
-            
+
+            CRITICAL RULES:
+            - Do NOT recommend, prescribe, or suggest any medicines, drug names, dosages, or pharmacies.
+            - Only the consulting doctor decides and enters prescriptions.
+
             Conversation:
             ${conversationText}`;
 
@@ -279,7 +276,6 @@ export const endConsultation = async (req, res, next) => {
 
                 const parsed = JSON.parse(response.choices[0].message.content);
                 aiSummary = parsed.summary || aiSummary;
-                aiPrescription = parsed.prescription || aiPrescription;
                 if (parsed.aiReport) {
                     chat.aiReport = parsed.aiReport;
                 }
@@ -290,7 +286,7 @@ export const endConsultation = async (req, res, next) => {
 
         await chat.save();
 
-        // Create draft report
+        // Create draft report (prescription left blank for the doctor to fill if needed)
         const report = await Report.create({
             patient: chat.patient,
             doctor: chat.doctor,
@@ -298,10 +294,10 @@ export const endConsultation = async (req, res, next) => {
             chatId: chat._id,
             title: 'Consultation Report',
             summary: aiSummary,
-            prescription: aiPrescription,
+            prescription: '',
             content: chat.aiReport ? `Main Complaint: ${chat.aiReport.complaint}\nSymptoms: ${chat.aiReport.symptoms}\nDuration: ${chat.aiReport.duration}\nSeverity: ${chat.aiReport.severity}` : 'Consultation observations.',
             assessment: chat.aiReport ? chat.aiReport.condition : 'Consultation assessment.',
-            plan: chat.aiReport ? `${chat.aiReport.nextSteps}\nFollow-up: ${chat.aiReport.followUp}` : aiPrescription,
+            plan: chat.aiReport ? `${chat.aiReport.nextSteps}\nFollow-up: ${chat.aiReport.followUp}` : 'Clinical follow-up as advised by the consulting physician.',
             status: 'Draft by AI'
         });
 
@@ -321,6 +317,12 @@ export const endConsultation = async (req, res, next) => {
                 chatId: chat._id,
                 patientName: req.user?.fullName || 'Patient',
                 endedBy: req.user?.role === 'doctor' ? 'doctor' : 'patient'
+            });
+
+            io.to(`doctor_${chat.doctor}`).emit("reportUpdated", {
+                reportId: report._id,
+                chatId: chat._id,
+                status: report.status
             });
 
             // Retrieve doctor status and broadcast status changed event to update all patient panels in real-time
