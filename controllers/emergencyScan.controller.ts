@@ -78,7 +78,7 @@ export const handleEmergencyScan = async (req, res) => {
                     });
                 }
             } catch (err) {
-                console.error(`Error processing embedding for user ${user._id}:`, err);
+                console.error('Error processing face embedding:', err?.name || 'Error');
             }
         }
 
@@ -203,7 +203,7 @@ export const handleEmergencyScanFast = async (req, res) => {
                     });
                 }
             } catch (err) {
-                console.error(`Error processing embedding for user ${user._id}:`, err);
+                console.error('Error processing face embedding:', err?.name || 'Error');
             }
         }
 

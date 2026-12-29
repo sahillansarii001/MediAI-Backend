@@ -23,7 +23,7 @@ export const protect = async (req, res, next) => {
             }
 
             if (!req.user) {
-                console.warn(`[Auth] User not found for ID: ${decoded.id}, Role: ${decoded.role}`);
+                console.warn(`[Auth] Account not found for role: ${decoded.role}`);
                 return res.status(401).json({ success: false, message: 'Not authorized, user not found' });
             }
 

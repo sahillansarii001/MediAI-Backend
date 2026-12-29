@@ -151,7 +151,7 @@ export const updateOrderStatus = async (req, res, next) => {
         const io = req.app.get('io');
         if (io) {
             io.to(`patient_${order.patient._id.toString()}`).emit('orderStatusUpdated', order);
-            verboseLog(`[Socket] Emitted orderStatusUpdated to patient room: patient_${order.patient._id.toString()}`);
+            verboseLog('[Socket] Emitted orderStatusUpdated to patient room');
         }
 
         res.status(200).json({ success: true, data: order });
@@ -200,7 +200,7 @@ export const deleteOrder = async (req, res, next) => {
         if (io) {
             io.to('admin_room').emit('orderDeletedAdmin', order._id);
             io.to(`patient_${order.patient.toString()}`).emit('orderDeletedPatient', order._id);
-            verboseLog(`[Socket] Emitted order deletion sync for order ID: ${order._id}`);
+            verboseLog('[Socket] Emitted order deletion sync');
         }
 
         res.status(200).json({ success: true, data: {} });

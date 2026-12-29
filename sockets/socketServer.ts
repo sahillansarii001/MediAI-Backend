@@ -146,7 +146,7 @@ export function initSocketServer(httpServer) {
                     return;
                 }
 
-                verboseLog(`[Socket] Call signaling handled for chat ${callData.chatId}`);
+                verboseLog('[Socket] Call signaling handled');
                 const incomingCallPayload = {
                     signal: callData.signalData,
                     from: callData.from,

@@ -21,6 +21,13 @@ export const maskEmail = (email: unknown): string => {
     return `${local.slice(0, 1)}***@${domain}`;
 };
 
+export const redactPath = (url: unknown): string => {
+    const pathOnly = String(url || '').split('?')[0];
+    return pathOnly
+        .replace(/\/[a-f\d]{24}(?=\/|$)/gi, '/:id')
+        .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, '/:id');
+};
+
 export const redactSensitive = (value: any): any => {
     if (Array.isArray(value)) return value.map(redactSensitive);
     if (!value || typeof value !== 'object') return value;

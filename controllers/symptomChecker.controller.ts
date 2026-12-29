@@ -12,7 +12,7 @@ import { verboseLog } from '../utils/logger.js';
 export const symptomCheck = async (req, res, next) => {
     try {
         const { symptoms, previousMessages = [], mode, imageUrl } = req.body;
-        verboseLog("check", symptoms, "mode:", mode, "imageUrl:", imageUrl ? "present" : "none");
+        verboseLog('[SymptomCheck]', { hasSymptoms: Boolean(symptoms), mode, hasImage: Boolean(imageUrl) });
         if (!symptoms && !imageUrl) {
             return res.status(400).json({ success: false, message: 'Please provide symptoms or an image' });
         }

@@ -15,7 +15,7 @@ import { errorHandler } from './middleware/error.middleware.js';
 import { createRateLimiter } from './middleware/rateLimiter.middleware.js';
 import { initSocketServer } from './sockets/socketServer.js';
 import { startVideoCallReminderJob } from './jobs/videoCallReminderJob.js';
-import { redactSensitive } from './utils/logSanitizer.js';
+import { redactPath, redactSensitive } from './utils/logSanitizer.js';
 
 import authRoutes from './routes/auth.routes.js';
 import doctorRoutes from './routes/doctor.routes.js';
@@ -72,9 +72,9 @@ const LOG_REQUESTS = process.env.LOG_REQUESTS === 'true' || process.env.LOG_VERB
 
 app.use((req, _res, next) => {
     if (LOG_REQUESTS && req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
-        // Do not log query strings or request bodies: they can contain tokens, OTPs and health data.
-        const pathOnly = (req.originalUrl || req.url || '').split('?')[0];
-        console.log(`[${new Date().toISOString()}] ${req.method} ${pathOnly}`);
+        // Do not log query strings, resource IDs, or request bodies: they can contain IDs, tokens, OTPs and health data.
+        const safePath = redactPath(req.originalUrl || req.url || '');
+        console.log(`[${new Date().toISOString()}] ${req.method} ${safePath}`);
     }
     if (LOG_REQUEST_BODIES && LOG_REQUESTS && req.method !== 'GET' && req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
         console.log('Body:', JSON.stringify(redactSensitive(req.body), null, 2));

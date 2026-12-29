@@ -56,7 +56,7 @@ const sendEmail = async (options: SendEmailOptions): Promise<void> => {
       throw new Error(error.message || 'Failed to send email via Resend');
     }
 
-    verboseLog('Email sent via Resend: %s', data?.id);
+    verboseLog('Email sent via Resend');
   } catch (error) {
     console.error('Failed to send email via Resend:', error);
     throw error;

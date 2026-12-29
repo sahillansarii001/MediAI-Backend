@@ -92,7 +92,7 @@ export function startVideoCallReminderJob(io) {
                     requiresPayment: !isPaid
                 });
 
-                verboseLog(`[VideoCallReminder] Sent for chat ${chat._id} (${mode}, paid=${isPaid}) at ${timeLabel}`);
+                verboseLog(`[VideoCallReminder] Sent (${mode}, paid=${isPaid}) at ${timeLabel}`);
             }
         } catch (error) {
             console.error('[VideoCallReminder] Job error:', error.message);

@@ -181,7 +181,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `utils/encryption.ts`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
 - `utils/generateToken.ts`: Signs 15m access JWTs and 30d refresh JWTs.
 - `utils/logger.ts`: Gated verbose logging helper (`isVerboseLogging`, `verboseLog`) driven by `LOG_VERBOSE=true`.
-- `utils/logSanitizer.ts`: Masks email addresses (`maskEmail`) and redacts sensitive fields (`redactSensitive`) from backend logs.
+- `utils/logSanitizer.ts`: Masks email addresses (`maskEmail`), scrubs IDs/query strings from logged URL paths (`redactPath`), and redacts sensitive fields (`redactSensitive`) from backend logs.
 - `utils/otp.ts`: Generates 6-digit OTP strings and 10-minute expiry timestamps.
 - `utils/sendEmail.ts`: Sends email and OTPs via Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `EMAIL_FROM_NAME`); masks addresses and skips full previews unless `LOG_EMAIL_PREVIEW=true` outside production.
 
