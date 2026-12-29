@@ -1483,7 +1483,6 @@ export const refreshAccessToken = async (req, res, next) => {
     }
 
     if (!user.refreshTokenHash || user.refreshTokenHash !== hashToken(refreshToken)) {
-      clearRefreshCookie(res);
       return res
         .status(401)
         .json({ success: false, message: "Refresh token is no longer valid" });
