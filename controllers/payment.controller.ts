@@ -100,13 +100,21 @@ const activatePaidChat = async (req: any, chat: any) => {
 
     const io = req.app.get('io');
     if (io) {
-        io.to(`chat_${chat._id}`).emit('chat_paid', chat);
-        io.to(`patient_${chat.patient}`).emit('chat_paid', chat);
-        if (chat.doctor) {
-            io.to(`doctor_${chat.doctor}`).emit('chat_paid', chat);
+        const patientId = String(chat.patient?._id || chat.patient);
+        const doctorId = chat.doctor ? String(chat.doctor?._id || chat.doctor) : '';
+        const payload = {
+            ...(typeof chat.toObject === 'function' ? chat.toObject() : chat),
+            _id: String(chat._id),
+            isPaid: true,
+            paymentStatus: 'paid'
+        };
+        io.to(`chat_${chat._id}`).emit('chat_paid', payload);
+        io.to(`patient_${patientId}`).emit('chat_paid', payload);
+        if (doctorId) {
+            io.to(`doctor_${doctorId}`).emit('chat_paid', payload);
             if (chat.status === 'active') {
                 io.emit('doctorStatusChanged', {
-                    doctorId: chat.doctor,
+                    doctorId,
                     status: 'busy'
                 });
             }
