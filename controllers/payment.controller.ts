@@ -11,11 +11,108 @@ import CONSULTATION_PRICING from '../config/consultationPricing.js';
 import { formatDoctorName } from '../utils/doctorName.js';
 
 const getRazorpay = () => {
-    if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) return null;
+    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    if (!keyId || !keySecret) return null;
     return new Razorpay({
-        key_id: process.env.RAZORPAY_KEY_ID,
-        key_secret: process.env.RAZORPAY_KEY_SECRET
+        key_id: keyId,
+        key_secret: keySecret
     });
+};
+
+const hasRazorpayKeys = () => Boolean(process.env.RAZORPAY_KEY_ID?.trim() && process.env.RAZORPAY_KEY_SECRET?.trim());
+
+const verifyRazorpaySignature = (orderId: string, paymentId: string, signature: string): boolean => {
+    const secret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    if (!secret || !orderId || !paymentId || !signature) return false;
+    const expected = crypto
+        .createHmac('sha256', secret)
+        .update(`${orderId}|${paymentId}`)
+        .digest('hex');
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(String(signature), 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+};
+
+const createRazorpayOrder = async ({
+    amount,
+    receipt,
+    notes,
+}: {
+    amount: number;
+    receipt: string;
+    notes: Record<string, string>;
+}) => {
+    const paise = Math.round(Number(amount) * 100);
+    if (!Number.isFinite(paise) || paise < 100) {
+        const err: any = new Error('Payment amount must be at least ₹1');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const client = getRazorpay();
+    if (!client) return null;
+
+    try {
+        return await client.orders.create({
+            amount: paise,
+            currency: 'INR',
+            receipt: String(receipt).slice(0, 40),
+            notes
+        });
+    } catch (rzpErr: any) {
+        const desc = rzpErr?.error?.description || rzpErr?.message || 'Unable to connect to Razorpay';
+        console.error('[Razorpay] Order creation failed:', rzpErr?.statusCode, rzpErr?.error?.code, desc);
+        const err: any = new Error(`Payment gateway connection failed: ${desc}`);
+        err.statusCode = rzpErr?.statusCode === 400 ? 400 : 502;
+        throw err;
+    }
+};
+
+const activatePaidChat = async (req: any, chat: any) => {
+    if (!chat) return null;
+    chat.paymentStatus = 'paid';
+    if (chat.status !== 'ended') {
+        chat.status = 'active';
+    }
+    await chat.save();
+
+    if (chat.status === 'active' && chat.doctor) {
+        await Chat.updateMany(
+            {
+                patient: chat.patient,
+                doctor: chat.doctor,
+                _id: { $ne: chat._id },
+                status: { $in: ['requested', 'accepted', 'doctor-requested'] }
+            },
+            { $set: { status: 'ended' } }
+        );
+        await Chat.updateMany(
+            {
+                doctor: chat.doctor,
+                _id: { $ne: chat._id },
+                status: 'active'
+            },
+            { $set: { status: 'ended' } }
+        );
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+        io.to(`chat_${chat._id}`).emit('chat_paid', chat);
+        io.to(`patient_${chat.patient}`).emit('chat_paid', chat);
+        if (chat.doctor) {
+            io.to(`doctor_${chat.doctor}`).emit('chat_paid', chat);
+            if (chat.status === 'active') {
+                io.emit('doctorStatusChanged', {
+                    doctorId: chat.doctor,
+                    status: 'busy'
+                });
+            }
+        }
+    }
+    return chat;
 };
 
 // @desc    Simulate creating a checkout session
@@ -62,23 +159,28 @@ export const createCheckoutSession = async (req, res, next) => {
         }
 
         let razorpayOrderId = null;
-        if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
-            // Create a Razorpay order for this payment
-            const order = await getRazorpay()!.orders.create({
-                amount: Math.round(amount * 100),
-                currency: 'INR',
-                receipt: String(item._id).slice(0, 40),
+        const keyId = process.env.RAZORPAY_KEY_ID?.trim() || undefined;
+        if (hasRazorpayKeys()) {
+            const order = await createRazorpayOrder({
+                amount,
+                receipt: String(item._id),
                 notes: { type, itemId: String(item._id) }
             });
-            razorpayOrderId = order.id;
+            razorpayOrderId = order?.id || null;
         }
 
-        // Return a checkout URL with the Razorpay order id (if configured)
-        const checkoutUrl = razorpayOrderId
-            ? `/payment/checkout?type=${type}&id=${item._id}&amount=${amount}&name=${encodeURIComponent(itemName)}&razorpayOrderId=${razorpayOrderId}`
-            : `/payment/checkout?type=${type}&id=${item._id}&amount=${amount}&name=${encodeURIComponent(itemName)}`;
+        // Return a checkout URL with the Razorpay order id and public key id (if configured)
+        const params = new URLSearchParams({
+            type,
+            id: String(item._id),
+            amount: String(amount),
+            name: itemName
+        });
+        if (razorpayOrderId) params.set('razorpayOrderId', razorpayOrderId);
+        if (keyId && razorpayOrderId) params.set('keyId', keyId);
+        const checkoutUrl = `/payment/checkout?${params.toString()}`;
 
-        res.status(200).json({ success: true, data: { url: checkoutUrl, razorpayOrderId, amount, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID } });
+        res.status(200).json({ success: true, data: { url: checkoutUrl, razorpayOrderId, amount, currency: 'INR', keyId } });
     } catch (error) {
         next(error);
     }
@@ -120,16 +222,15 @@ export const simulateWebhook = async (req, res, next) => {
             if (existing?.paymentStatus === 'paid') {
                 return res.status(200).json({ success: true, message: 'Payment already processed', data: existing });
             }
-            // Update chat payment status and store mode & amount (amount already part of chat)
-            updatedItem = existing ? await Chat.findByIdAndUpdate(itemId, { paymentStatus: 'paid' }, { new: true }) : null;
+            updatedItem = existing ? await activatePaidChat(req, existing) : null;
             // Create notification for patient about payment
-            const chat = await Chat.findById(itemId).populate('patient', 'fullName');
+            const chat = updatedItem ? await Chat.findById(itemId).populate('patient', 'fullName') : null;
             if (chat && chat.patient) {
                 await Notification.create({
                     recipient: chat.patient._id,
                     recipientModel: 'User',
                     title: 'Chat Payment Received',
-                    message: `Payment of ₹${chat.amount || 0} received for your ${chat.mode || 'chat'} consultation.`,
+                    message: `Payment of ₹${chat.amount || 0} received for your consultation.`,
                     type: 'general',
                     route: `/patient/chat?chatId=${chat._id}`
                 });
@@ -227,12 +328,7 @@ export const verifyPayment = async (req, res, next) => {
     try {
         const { razorpay_order_id, razorpay_payment_id, razorpay_signature, itemId, type } = req.body;
 
-        const expectedSignature = crypto
-            .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
-            .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-            .digest('hex');
-
-        if (expectedSignature !== razorpay_signature) {
+        if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
             return res.status(400).json({ success: false, message: 'Payment verification failed' });
         }
 
@@ -249,12 +345,18 @@ export const payForConsultation = async (req, res, next) => {
         const { type, doctorId, chatId, features, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
         
         let amount = 0;
-        let finalFeatures = [];
+        let finalFeatures: string[] = [];
         let typeString = type || 'chat';
 
         if (features && Array.isArray(features)) {
-            finalFeatures = features;
-            amount = finalFeatures.length * 100;
+            finalFeatures = [...new Set(features.filter((f) => ['chat', 'voice', 'video'].includes(f)))];
+            if (finalFeatures.length === 0) {
+                return res.status(400).json({ success: false, message: 'Select a consultation option' });
+            }
+            amount =
+                finalFeatures.length === 1
+                    ? CONSULTATION_PRICING[finalFeatures[0]]
+                    : finalFeatures.length * 100;
             typeString = finalFeatures.join(' + ');
         } else {
             const validTypes = ['chat', 'voice', 'video'];
@@ -264,48 +366,52 @@ export const payForConsultation = async (req, res, next) => {
             amount = CONSULTATION_PRICING[type];
             finalFeatures = type === 'video' ? ['chat', 'voice', 'video'] : type === 'voice' ? ['chat', 'voice'] : ['chat'];
         }
-        const Chat = (await import('../models/Chat.js')).default;
         let chat = null;
         if (chatId) {
             chat = await Chat.findById(chatId);
-            if (chat) {
-                const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
-                if (!isAdmin && String(chat.patient) !== String(req.user._id)) {
-                    return res.status(403).json({ success: false, message: 'Not authorized to pay for this chat' });
-                }
+            if (!chat) {
+                return res.status(404).json({ success: false, message: 'Consultation chat not found' });
+            }
+            const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+            if (!isAdmin && String(chat.patient) !== String(req.user._id)) {
+                return res.status(403).json({ success: false, message: 'Not authorized to pay for this chat' });
+            }
+            if (chat.paymentStatus === 'paid') {
+                return res.status(200).json({ success: true, data: { amount: chat.amount || amount, type, chatId }, message: 'Payment already completed' });
             }
         }
 
-        const razorpayConfigured = !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
-        const hasRazorpayResponse = razorpay_order_id && razorpay_payment_id && razorpay_signature;
+        const razorpayConfigured = hasRazorpayKeys();
+        const hasRazorpayResponse = Boolean(razorpay_order_id && razorpay_payment_id && razorpay_signature);
         if (razorpayConfigured && !hasRazorpayResponse) {
-            const order = await getRazorpay()!.orders.create({
-                amount: Math.round(amount * 100),
-                currency: 'INR',
-                receipt: String(chatId || req.user._id).slice(0, 40),
+            const order = await createRazorpayOrder({
+                amount,
+                receipt: String(chatId || req.user._id),
                 notes: { type: 'consultation', chatId: String(chatId || '') }
             });
-            return res.status(200).json({ success: true, requiresPayment: true, data: { razorpayOrderId: order.id, amount, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID, chatId } });
+            return res.status(200).json({
+                success: true,
+                requiresPayment: true,
+                data: {
+                    razorpayOrderId: order!.id,
+                    amount,
+                    currency: 'INR',
+                    keyId: process.env.RAZORPAY_KEY_ID?.trim(),
+                    chatId
+                }
+            });
         }
 
         if (razorpayConfigured && hasRazorpayResponse) {
-            const expectedSignature = crypto
-                .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
-                .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-                .digest('hex');
-            if (expectedSignature !== razorpay_signature) {
+            if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
                 return res.status(400).json({ success: false, message: 'Payment verification failed' });
             }
         }
 
-        if (chatId) {
-            chat = chat || await Chat.findById(chatId);
-            if (chat) {
-                chat.paymentStatus = 'paid';
-                chat.status = 'active';
-                chat.amount = amount;
-                await chat.save();
-            }
+        if (chatId && chat) {
+            chat.amount = amount;
+            chat.features = finalFeatures;
+            await activatePaidChat(req, chat);
         }
 
         // Update user's consultationAccess flags (legacy support)
@@ -313,7 +419,7 @@ export const payForConsultation = async (req, res, next) => {
         if (finalFeatures.includes('chat')) update.$set['consultationAccess.chat'] = true;
         if (finalFeatures.includes('voice')) update.$set['consultationAccess.voice'] = true;
         if (finalFeatures.includes('video')) update.$set['consultationAccess.video'] = true;
-        const updatedUser = await User.findByIdAndUpdate(req.user._id, update, { new: true });
+        await User.findByIdAndUpdate(req.user._id, update, { new: true });
         
         // Create Transaction for admin panel
         await Transaction.create({
@@ -331,7 +437,7 @@ export const payForConsultation = async (req, res, next) => {
             title: 'Consultation Payment Received',
             message: `Payment of ₹${amount} received for ${typeString} consultation.`,
             type: 'general',
-            route: '/patient/dashboard',
+            route: chat ? `/patient/chat?chatId=${chat._id}` : '/patient/dashboard',
         });
         
         // Notify Admins about the transaction
@@ -352,12 +458,6 @@ export const payForConsultation = async (req, res, next) => {
         if (io) {
             io.to(`patient_${req.user._id}`).emit('payment_success', { type, amount, chatId });
             io.to('admin_room').emit('new_transaction');
-            if (chat) {
-                io.to(`chat_${chat._id}`).emit('chat_paid', chat);
-                if (chat.doctor) {
-                    io.to(`doctor_${chat.doctor}`).emit('chat_paid', chat);
-                }
-            }
         }
         res.status(200).json({ success: true, data: { amount, type, chatId }, message: 'Payment successful' });
     } catch (error) {

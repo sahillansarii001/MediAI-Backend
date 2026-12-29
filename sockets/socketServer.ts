@@ -6,6 +6,7 @@ import User from '../models/User.js';
 import Doctor from '../models/Doctor.js';
 import { corsOriginHandler } from '../config/cors.js';
 import { verboseLog } from '../utils/logger.js';
+import { isChatPaid } from '../utils/chatPayment.js';
 
 const extractToken = (socket) => {
     const authToken = socket.handshake.auth?.token;
@@ -117,13 +118,21 @@ export function initSocketServer(httpServer) {
         socket.on('callUser', async (callData) => {
             try {
                 if (!callData?.chatId || !mongoose.Types.ObjectId.isValid(callData.chatId)) return;
-                const chat = await Chat.findById(callData.chatId).select('patient doctor');
+                const chat = await Chat.findById(callData.chatId).select('patient doctor paymentStatus appointment status');
                 if (!chat) return;
 
                 const isParticipant = socket.user.role === 'doctor'
                     ? String(chat.doctor) === socket.user._id
                     : String(chat.patient) === socket.user._id;
                 if (!isParticipant) return;
+
+                if (chat.status === 'ended' || !(await isChatPaid(chat))) {
+                    socket.emit('paymentRequired', {
+                        chatId: String(chat._id),
+                        message: 'Please pay the consultation fee before starting the call.'
+                    });
+                    return;
+                }
 
                 verboseLog(`[Socket] Call signaling handled for chat ${callData.chatId}`);
                 const incomingCallPayload = {
@@ -153,6 +162,19 @@ export function initSocketServer(httpServer) {
 
         socket.on('answerCall', async (answerData) => {
             if (!(await isAllowedTarget(socket.user, answerData?.to))) return;
+            if (typeof answerData?.to === 'string' && answerData.to.startsWith('chat_')) {
+                const targetChatId = answerData.to.slice('chat_'.length);
+                if (mongoose.Types.ObjectId.isValid(targetChatId)) {
+                    const chat = await Chat.findById(targetChatId).select('paymentStatus appointment status');
+                    if (!chat || chat.status === 'ended' || !(await isChatPaid(chat))) {
+                        socket.emit('paymentRequired', {
+                            chatId: targetChatId,
+                            message: 'Please pay the consultation fee before answering the call.'
+                        });
+                        return;
+                    }
+                }
+            }
             socket.to(answerData.to).emit('callAccepted', answerData.signal);
             if (answerData.callerSocketId) {
                 socket.to(answerData.callerSocketId).emit('callAccepted', answerData.signal);
@@ -175,16 +197,20 @@ export function initSocketServer(httpServer) {
         });
 
         socket.on('typing', async (payload) => {
-            if (!payload?.chatId) return;
+            if (!payload?.chatId || !mongoose.Types.ObjectId.isValid(payload.chatId)) return;
             const room = `chat_${payload.chatId}`;
             if (!(await canAccessRoom(socket.user, room))) return;
+            const chat = await Chat.findById(payload.chatId).select('paymentStatus appointment status');
+            if (!chat || chat.status === 'ended' || !(await isChatPaid(chat))) return;
             socket.to(room).emit('typing', payload);
         });
 
         socket.on('stopTyping', async (payload) => {
-            if (!payload?.chatId) return;
+            if (!payload?.chatId || !mongoose.Types.ObjectId.isValid(payload.chatId)) return;
             const room = `chat_${payload.chatId}`;
             if (!(await canAccessRoom(socket.user, room))) return;
+            const chat = await Chat.findById(payload.chatId).select('paymentStatus appointment status');
+            if (!chat || chat.status === 'ended' || !(await isChatPaid(chat))) return;
             socket.to(room).emit('stopTyping', payload);
         });
 

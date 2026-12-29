@@ -7,6 +7,8 @@ import aiClient from '../utils/aiClient.js';
 import Notification from '../models/Notification.js';
 import { formatDoctorName } from '../utils/doctorName.js';
 import { verboseLog } from '../utils/logger.js';
+import { attachChatPaidFlag, isChatPaid } from '../utils/chatPayment.js';
+import CONSULTATION_PRICING from '../config/consultationPricing.js';
 
 // @desc    Create consultation chat
 // @route   POST /api/chats
@@ -25,14 +27,18 @@ export const createChat = async (req, res, next) => {
             return res.status(403).json({ success: false, message: 'Not authorized to create a chat for this appointment' });
         }
 
-        // A paid appointment includes chat access. Otherwise the patient must pay for chat consultation.
-        if (req.user.role === 'patient' && !req.user.consultationAccess?.chat && appointment.paymentStatus !== 'paid') {
-            return res.status(403).json({ success: false, message: 'Please pay for chat consultation first' });
+        // A chat can only be opened for a paid appointment.
+        if (req.user.role === 'patient' && appointment.paymentStatus !== 'paid') {
+            return res.status(403).json({ success: false, message: 'Please pay the consultation fee before starting the chat or call.' });
         }
 
         // Check if chat already exists
         let chat = await Chat.findOne({ appointment: appointmentId });
         if (chat) {
+            if (appointment.paymentStatus === 'paid' && chat.paymentStatus !== 'paid') {
+                chat.paymentStatus = 'paid';
+                await chat.save();
+            }
             return res.status(200).json({ success: true, data: chat });
         }
 
@@ -40,7 +46,8 @@ export const createChat = async (req, res, next) => {
             appointment: appointmentId,
             patient: appointment.patient,
             doctor: appointment.doctor,
-            status: 'active',
+            paymentStatus: appointment.paymentStatus === 'paid' ? 'paid' : 'pending',
+            status: appointment.paymentStatus === 'paid' ? 'active' : 'accepted',
             messages: []
         });
 
@@ -79,7 +86,15 @@ export const sendMessage = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'Chat has ended' });
         }
 
-        // Auto-activate requested or accepted chats when sending messages
+        if (!(await isChatPaid(chat))) {
+            return res.status(403).json({
+                success: false,
+                code: 'PAYMENT_REQUIRED',
+                message: 'Please pay the consultation fee before starting the chat or call.'
+            });
+        }
+
+        // Only transition an accepted, paid chat to active.
         if (chat.status === 'requested' || chat.status === 'accepted' || chat.status === 'doctor-requested') {
             chat.status = 'active';
         }
@@ -188,7 +203,7 @@ export const getChat = async (req, res, next) => {
             }
         }
 
-        const chatObj = chat.toObject();
+        const chatObj = await attachChatPaidFlag(chat);
         if (chatObj.doctor) {
             const docDoc = await Doctor.findById(chatObj.doctor._id);
             if (docDoc) {
@@ -330,8 +345,17 @@ export const endConsultation = async (req, res, next) => {
 export const requestConsultation = async (req, res, next) => {
     try {
         const { doctorId, resume, mode, features, callScheduleType, scheduledTime } = req.body;
-        const requestedFeatures = features || (mode ? [mode] : ['chat']);
-        verboseLog(`[Chat Request] Patient clicked Start Chat: Patient ${req.user._id} with Doctor ${doctorId}, resume: ${resume}, features: ${requestedFeatures}, scheduleType: ${callScheduleType}`);
+        const rawFeatures = Array.isArray(features) ? features : (mode ? [mode] : ['chat']);
+        const requestedFeatures = [...new Set(rawFeatures.filter((f) => ['chat', 'voice', 'video'].includes(f)))];
+        if (requestedFeatures.length !== 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please select exactly one consultation option: chat, voice, or video.'
+            });
+        }
+        const selectedMode = requestedFeatures[0] as 'chat' | 'voice' | 'video';
+        const effectiveScheduleType = callScheduleType === 'scheduled' ? 'scheduled' : 'now';
+        verboseLog(`[Chat Request] Patient ${req.user._id} -> Doctor ${doctorId}, resume: ${resume}, mode: ${selectedMode}, scheduleType: ${effectiveScheduleType}`);
 
         // If resuming, check for an existing active chat first
         if (resume) {
@@ -344,6 +368,25 @@ export const requestConsultation = async (req, res, next) => {
                 verboseLog(`[Chat Request] Resuming active chat for patient ${req.user._id} and doctor ${doctorId}`);
                 return res.status(200).json({ success: true, data: activeChat });
             }
+        }
+
+        const doctorDoc = await Doctor.findById(doctorId);
+        if (!doctorDoc) {
+            return res.status(404).json({ success: false, message: 'Doctor not found' });
+        }
+        const computedStatus = await computeDoctorStatus(doctorDoc);
+        if (computedStatus === 'busy' && (effectiveScheduleType !== 'scheduled' || !scheduledTime)) {
+            return res.status(400).json({
+                success: false,
+                code: 'DOCTOR_BUSY',
+                message: 'Doctor is currently busy. Please schedule a time and pay when the consultation begins.'
+            });
+        }
+        if (effectiveScheduleType === 'scheduled' && !scheduledTime) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please select a date and time for your scheduled consultation.'
+            });
         }
 
         // Close/end any stale active or requested chat sessions between this patient-doctor pair
@@ -360,15 +403,15 @@ export const requestConsultation = async (req, res, next) => {
             status: { $in: ['pending', 'scheduled', 'confirmed'] }
         });
 
-        // Create a fresh 'requested' pending chat request
-        verboseLog(`[Chat Request] Creating a fresh pending requested chat session.`);
+        // Create a fresh pending consultation request; payment happens after approval or at scheduled time.
         const chatData: Record<string, any> = {
             patient: req.user._id,
             doctor: doctorId,
             status: 'requested',
-            features: requestedFeatures,
+            features: [selectedMode],
+            amount: CONSULTATION_PRICING[selectedMode],
             paymentStatus: 'pending',
-            callScheduleType: callScheduleType || 'now',
+            callScheduleType: effectiveScheduleType,
             messages: []
         };
 
@@ -385,16 +428,17 @@ export const requestConsultation = async (req, res, next) => {
 
         verboseLog(`[Chat Request] Chat request created with chatId: ${chat._id}`);
 
-        // If patient scheduled the call for later, also create a notification for the doctor
+        // Notify doctor when a consultation is scheduled for later
         const Notification = (await import('../models/Notification.js')).default;
-        if (callScheduleType === 'scheduled' && scheduledTime) {
+        if (effectiveScheduleType === 'scheduled' && scheduledTime) {
             const formattedTime = new Date(scheduledTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+            const modeLabel = selectedMode === 'video' ? 'video call' : selectedMode === 'voice' ? 'voice call' : 'chat';
             await Notification.create({
                 recipient: doctorId,
                 recipientModel: 'Doctor',
                 type: 'appointment_update',
-                title: 'New Video Call Scheduled',
-                message: `${req.user.fullName || 'A Patient'} scheduled a video call consultation for ${formattedTime}.`,
+                title: `New Scheduled ${selectedMode === 'video' ? 'Video Call' : selectedMode === 'voice' ? 'Voice Call' : 'Chat'}`,
+                message: `${req.user.fullName || 'A Patient'} requested a scheduled ${modeLabel} consultation for ${formattedTime}.`,
                 route: '/doctor/appointments'
             });
         }
@@ -431,7 +475,14 @@ export const respondToConsultation = async (req, res, next) => {
             return res.status(401).json({ success: false, message: 'Not authorized' });
         }
 
-        chat.status = status;
+        const paid = await isChatPaid(chat);
+        const requestedStatus = status;
+        const nextStatus =
+            (requestedStatus === 'active' || requestedStatus === 'accepted') && !paid
+                ? 'accepted'
+                : requestedStatus;
+
+        chat.status = nextStatus;
         if (scheduledTime) chat.scheduledTime = scheduledTime;
         if (doctorCallTime) {
             chat.doctorCallTime = new Date(doctorCallTime);
@@ -439,21 +490,31 @@ export const respondToConsultation = async (req, res, next) => {
         }
         await chat.save();
 
+        const chatObj = chat.toObject();
+        chatObj.isPaid = paid;
+
         // Broadcast status change to all connected clients in real-time
         const io = req.app.get('io');
         if (io) {
-            io.emit('doctorStatusChanged', { 
-                doctorId: chat.doctor, 
-                status: status === 'active' ? 'busy' : 'available' 
-            });
+            if (nextStatus === 'active') {
+                io.emit('doctorStatusChanged', { 
+                    doctorId: chat.doctor, 
+                    status: 'busy' 
+                });
+            } else if (nextStatus === 'rescheduled' || nextStatus === 'declined' || nextStatus === 'ended') {
+                io.emit('doctorStatusChanged', { 
+                    doctorId: chat.doctor, 
+                    status: 'available' 
+                });
+            }
 
-            io.to(`chat_${chat._id}`).emit('consultationResponded', chat);
-            io.to(`patient_${chat.patient}`).emit('consultationResponded', chat);
+            io.to(`chat_${chat._id}`).emit('consultationResponded', chatObj);
+            io.to(`patient_${chat.patient}`).emit('consultationResponded', chatObj);
         }
 
-        // If the doctor accepts the chat, automatically transition any other orphaned 'requested' chats for this patient-doctor pair to 'ended'
-        if (status === 'active') {
-            verboseLog(`[Chat Respond] Chat accepted. Cleaning up other pending requested chats for patient ${chat.patient} and doctor ${chat.doctor}`);
+        // Clean up other stale chats only once the chat is actually active (paid) or accepted
+        if (nextStatus === 'accepted' || nextStatus === 'active') {
+            verboseLog(`[Chat Respond] Cleaning up other pending requested chats for patient ${chat.patient} and doctor ${chat.doctor}`);
             await Chat.updateMany(
                 {
                     patient: chat.patient,
@@ -465,7 +526,8 @@ export const respondToConsultation = async (req, res, next) => {
                     $set: { status: 'ended' }
                 }
             );
-
+        }
+        if (nextStatus === 'active') {
             // Also auto-end any other active chats for this doctor to avoid orphaned active sessions blocking the new active session
             await Chat.updateMany(
                 {
@@ -481,19 +543,19 @@ export const respondToConsultation = async (req, res, next) => {
 
         // Notifications
         const Notification = (await import('../models/Notification.js')).default;
-        if (status === 'rescheduled') {
+        if (nextStatus === 'rescheduled') {
             verboseLog(`[Chat Respond] Chat was rescheduled. Creating patient notification...`);
             await Notification.create({
                 recipient: chat.patient,
                 recipientModel: 'User',
                 type: 'appointment_update',
-                title: 'Consultation Rescheduled',
-                message: `${formatDoctorName(req.user.fullName)} has scheduled your consultation for ${chat.scheduledTime || scheduledTime}.`,
-                route: '/patient/appointments',
+                title: 'Consultation Scheduled',
+                message: `${formatDoctorName(req.user.fullName)} scheduled your consultation for ${chat.scheduledTime || scheduledTime}. You will pay when it starts.`,
+                route: `/patient/chat?chatId=${chat._id}`,
                 relatedId: chat.appointment || undefined
             });
             verboseLog(`[Chat Respond] Notification created successfully.`);
-        } else if (status === 'active' && doctorCallTime) {
+        } else if ((nextStatus === 'active' || nextStatus === 'accepted') && doctorCallTime) {
             const formattedTime = new Date(doctorCallTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
             await Notification.create({
                 recipient: chat.patient,
@@ -501,11 +563,11 @@ export const respondToConsultation = async (req, res, next) => {
                 type: 'appointment_update',
                 title: 'Doctor Set Call Time',
                 message: `${formatDoctorName(req.user.fullName)} accepted your video consultation and scheduled the call for ${formattedTime}.`,
-                route: '/patient/appointments'
+                route: paid ? '/patient/appointments' : `/patient/chat?chatId=${chat._id}`
             });
         }
 
-        res.status(200).json({ success: true, data: chat });
+        res.status(200).json({ success: true, data: chatObj });
     } catch (error) {
         console.error(`[Chat Respond Error]`, error);
         next(error);
@@ -556,7 +618,8 @@ export const getDoctorChats = async (req, res, next) => {
         const chats = await Chat.find({ doctor: req.user._id })
             .populate('patient', 'fullName')
             .sort({ updatedAt: -1 });
-        res.status(200).json({ success: true, data: chats });
+        const withFlags = await Promise.all(chats.map((c) => attachChatPaidFlag(c)));
+        res.status(200).json({ success: true, data: withFlags });
     } catch (error) {
         next(error);
     }
@@ -572,7 +635,7 @@ export const getPatientChats = async (req, res, next) => {
             .sort({ updatedAt: -1 });
 
         const chatsWithDoctorStatus = await Promise.all(chats.map(async (c) => {
-            const chatObj = c.toObject();
+            const chatObj = await attachChatPaidFlag(c);
             if (chatObj.doctor) {
                 const docDoc = await Doctor.findById(chatObj.doctor._id);
                 if (docDoc) {
@@ -761,6 +824,14 @@ export const sendFollowUp = async (req, res, next) => {
             return res.status(403).json({ success: false, message: 'Not authorized' });
         }
 
+        if (!(await isChatPaid(chat))) {
+            return res.status(403).json({
+                success: false,
+                code: 'PAYMENT_REQUIRED',
+                message: 'Follow-up messages are unavailable until the consultation fee is paid.'
+            });
+        }
+
         const message = {
             senderModel: 'Doctor',
             senderId: req.user._id,
@@ -838,11 +909,20 @@ export const patientRespondToConsultation = async (req, res, next) => {
             return res.status(401).json({ success: false, message: 'Not authorized' });
         }
 
-        chat.status = status;
+        const paid = await isChatPaid(chat);
+        const nextStatus =
+            (status === 'active' || status === 'accepted') && !paid
+                ? 'accepted'
+                : status;
+
+        chat.status = nextStatus;
         await chat.save();
 
+        const chatObj = chat.toObject();
+        chatObj.isPaid = paid;
+
         // If the patient accepts the chat, transition other 'requested' or 'doctor-requested' chats to ended
-        if (status === 'active') {
+        if (nextStatus === 'accepted' || nextStatus === 'active') {
             await Chat.updateMany(
                 {
                     patient: chat.patient,
@@ -854,6 +934,8 @@ export const patientRespondToConsultation = async (req, res, next) => {
                     $set: { status: 'ended' }
                 }
             );
+        }
+        if (nextStatus === 'active') {
             await Chat.updateMany(
                 {
                     doctor: chat.doctor,
@@ -869,10 +951,10 @@ export const patientRespondToConsultation = async (req, res, next) => {
         // Notify the doctor about the response
         const io = req.app.get('io');
         if (io) {
-            io.to(`doctor_${chat.doctor}`).emit("patientChatResponse", { chatId: chat._id, status });
+            io.to(`doctor_${chat.doctor}`).emit("patientChatResponse", { chatId: chat._id, status: nextStatus });
         }
 
-        res.status(200).json({ success: true, data: chat });
+        res.status(200).json({ success: true, data: chatObj });
     } catch (error) {
         console.error(`[Chat Respond Error]`, error);
         next(error);

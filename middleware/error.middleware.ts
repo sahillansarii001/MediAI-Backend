@@ -32,6 +32,9 @@ export const errorHandler = (err, req, res, next) => {
     } else if (err?.status === 404 || err?.statusCode === 404) {
         statusCode = 404;
         message = err.message || 'Not found';
+    } else if (err?.statusCode === 401 || err?.statusCode === 403 || err?.statusCode === 502 || err?.statusCode === 503) {
+        statusCode = err.statusCode;
+        message = err.message || 'Service unavailable';
     }
 
     res.status(statusCode).json({

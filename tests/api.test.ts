@@ -885,6 +885,8 @@ describe('5. Consultation payments and access flags', () => {
         assert.equal(r.status, 403);
         r = await api('POST', '/payment/consultation', { token: T.patient2, body: { type: 'chat', chatId: s.apptChatId, doctorId: String(s.doctor1._id) } });
         assert.equal(r.status, 403);
+        // End the appointment chat so doctor1 is available when Suite 6 tests instant consultation requests
+        await Chat.findByIdAndUpdate(s.apptChatId, { status: 'ended' });
     });
 });
 
@@ -905,11 +907,35 @@ describe('6. Chat / consultation flow', () => {
 
         r = await api('PUT', `/chats/${s.chat1}/respond`, { token: T.doctor1, body: { status: 'active' } });
         assert.equal(r.status, 200);
-        assert.equal(r.data.data.status, 'active');
+        assert.equal(r.data.data.status, 'accepted');
+        assert.equal(r.data.data.isPaid, false);
 
-        // Doctor now shows busy in public directory
-        const docs = await api('GET', '/doctors');
-        const d1 = docs.data.data.find((d: any) => d._id === String(s.doctor1._id));
+        // Messaging and follow-up stay blocked until consultation fee is paid
+        r = await api('POST', `/chats/${s.chat1}/messages`, { token: T.patient, body: { content: 'Should fail unpaid' } });
+        assert.equal(r.status, 403);
+        assert.equal(r.data.code, 'PAYMENT_REQUIRED');
+
+        r = await api('POST', `/chats/${s.chat1}/followup`, { token: T.doctor1, body: { content: 'Unpaid follow-up' } });
+        assert.equal(r.status, 403);
+        assert.equal(r.data.code, 'PAYMENT_REQUIRED');
+
+        // Doctor stays available until the consultation fee is paid
+        let docs = await api('GET', '/doctors');
+        let d1 = docs.data.data.find((d: any) => d._id === String(s.doctor1._id));
+        assert.equal(d1.onlineStatus, 'available');
+
+        // Paying consultation activates the chat and marks the doctor busy
+        r = await api('POST', '/payment/consultation', {
+            token: T.patient,
+            body: { type: 'chat', chatId: s.chat1, doctorId: String(s.doctor1._id) }
+        });
+        assert.equal(r.status, 200);
+        const paidChat1 = await Chat.findById(s.chat1);
+        assert.equal(paidChat1.paymentStatus, 'paid');
+        assert.equal(paidChat1.status, 'active');
+
+        docs = await api('GET', '/doctors');
+        d1 = docs.data.data.find((d: any) => d._id === String(s.doctor1._id));
         assert.equal(d1.onlineStatus, 'busy');
     });
 
@@ -958,6 +984,11 @@ describe('6. Chat / consultation flow', () => {
         s.chat2 = r.data.data._id;
         r = await api('PUT', `/chats/${s.chat2}/respond`, { token: T.doctor2, body: { status: 'active' } });
         assert.equal(r.status, 200);
+        assert.equal(r.data.data.status, 'accepted');
+
+        r = await api('POST', '/payment/simulate-webhook', { token: T.patient, body: { type: 'chat', itemId: s.chat2 } });
+        assert.equal(r.status, 200);
+        assert.equal(r.data.data.paymentStatus, 'paid');
         assert.equal(r.data.data.status, 'active');
 
         r = await api('PUT', `/chats/${s.chat2}/end`, { token: T.doctor2 });
@@ -988,12 +1019,28 @@ describe('6. Chat / consultation flow', () => {
 
         r = await api('PUT', `/chats/${s.docReqChat}/patient-respond`, { token: T.patient3, body: { status: 'active' } });
         assert.equal(r.status, 200);
-        assert.equal(r.data.data.status, 'active');
+        assert.equal(r.data.data.status, 'accepted');
+        assert.equal(r.data.data.isPaid, false);
     });
 
-    test('cancel consultation request: owner 200, other user 403, active chat 400', async () => {
-        let r = await api('POST', '/chats/request', { token: T.patient2, body: { doctorId: String(s.doctor1._id), mode: 'chat' } });
+    test('cancel consultation request: owner 200, other user 403, active chat 400, busy doctor requires schedule, multi-mode rejected', async () => {
+        // Multi-option selection is rejected
+        let r = await api('POST', '/chats/request', { token: T.patient2, body: { doctorId: String(s.doctor2._id), features: ['chat', 'video'] } });
+        assert.equal(r.status, 400);
+
+        // Doctor 1 is currently busy with paid chat1: instant request rejected, scheduled request allowed
+        r = await api('POST', '/chats/request', { token: T.patient2, body: { doctorId: String(s.doctor1._id), mode: 'chat' } });
+        assert.equal(r.status, 400);
+        assert.equal(r.data.code, 'DOCTOR_BUSY');
+
+        const futureIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+        r = await api('POST', '/chats/request', {
+            token: T.patient2,
+            body: { doctorId: String(s.doctor1._id), mode: 'voice', callScheduleType: 'scheduled', scheduledTime: futureIso }
+        });
         assert.equal(r.status, 200);
+        assert.equal(r.data.data.amount, 200);
+        assert.equal(r.data.data.paymentStatus, 'pending');
         const reqChat = r.data.data._id;
 
         r = await api('PUT', `/chats/${reqChat}/cancel`, { token: T.patient });
@@ -1005,8 +1052,9 @@ describe('6. Chat / consultation flow', () => {
         r = await api('PUT', `/chats/${s.chat1}/cancel`, { token: T.patient });
         assert.equal(r.status, 400);
 
-        // Another requested chat for ownership/delete tests
-        r = await api('POST', '/chats/request', { token: T.patient2, body: { doctorId: String(s.doctor1._id), mode: 'chat' } });
+        // Another requested chat (with free doctor2) for ownership/delete tests
+        r = await api('POST', '/chats/request', { token: T.patient2, body: { doctorId: String(s.doctor2._id), mode: 'chat' } });
+        assert.equal(r.status, 200);
         s.chatD = r.data.data._id;
     });
 
@@ -1973,7 +2021,32 @@ describe('18. Socket.IO real-time flow', () => {
             const alert = await alertPromise;
             assert.equal(alert._id, sosRes.data.data._id);
 
-            // Personal room call routing (patient calls doctor via chat lookup)
+            // Unpaid call must be blocked with paymentRequired instead of ringing the doctor
+            const unpaidChat = await Chat.create({
+                patient: s.patient2._id,
+                doctor: s.doctor1._id,
+                status: 'accepted',
+                paymentStatus: 'pending',
+                features: ['video']
+            });
+            const pat2Sock = await connect(T.patient2);
+            const paymentReqPromise = waitEvent(pat2Sock, 'paymentRequired');
+            pat2Sock.emit('callUser', {
+                roomToCall: `doctor_${s.doctor1._id}`,
+                signalData: { sdp: 'offer' },
+                from: 'Unpaid Patient',
+                name: 'Unpaid Patient',
+                isVideo: true,
+                callerModel: 'User',
+                callerId: String(s.patient2._id),
+                chatId: String(unpaidChat._id)
+            });
+            const payReq = await paymentReqPromise;
+            assert.equal(payReq.chatId, String(unpaidChat._id));
+            pat2Sock.disconnect();
+            await Chat.findByIdAndDelete(unpaidChat._id);
+
+            // Personal room call routing (patient calls doctor via paid chat lookup)
             docSock.emit('joinRoom', `doctor_${s.doctor1._id}`);
             await sleep(150);
             const callPromise = waitEvent(docSock, 'callUser');

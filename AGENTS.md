@@ -107,7 +107,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `face-models/tiny_face_detector_model-weights_manifest.json`: Weight manifest for Tiny Face Detector.
 
 ### `jobs/`
-- `jobs/videoCallReminderJob.ts`: 30-second interval checking upcoming video consultations and sending DB + socket reminders.
+- `jobs/videoCallReminderJob.ts`: 30-second interval checking upcoming scheduled consultations (`chat`, `voice`, `video`) and sending start reminders or payment-due prompts when unpaid.
 
 ### `middleware/`
 - `middleware/auth.middleware.ts`: Verifies JWT bearer token and attaches `req.user` / `req.doctor`.
@@ -175,6 +175,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `utils/aiClient.ts`: Selects Google Gemini or Groq client/model via OpenAI-compatible SDK.
 - `utils/auditLogger.ts`: Writes audit log entries without failing the calling request.
 - `utils/calculateDistance.ts`: Haversine distance in kilometers.
+- `utils/chatPayment.ts`: Shared `isChatPaid` / `attachChatPaidFlag` helpers enforcing per-chat `paymentStatus === 'paid'` before chat/call activation.
 - `utils/doctorName.ts`: Normalizes doctor names with a single `Dr.` prefix (`formatDoctorName`).
 - `utils/doctorStatus.ts`: Computes `available`, `busy`, or `break` from active chats and break schedules.
 - `utils/encryption.ts`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
