@@ -9,6 +9,24 @@ import fs from 'fs';
 const HIGH_CONFIDENCE_THRESHOLD = 0.90; // 90%
 const MEDIUM_CONFIDENCE_THRESHOLD = 0.82; // 82%
 
+// Cache decrypted face embeddings in memory keyed by user id to avoid repeated AES + JSON.parse overhead
+const embeddingCache = new Map<string, { raw: string; embedding: number[] }>();
+
+function getDecryptedEmbedding(user: any): number[] | null {
+    if (!user?.faceEmbedding) return null;
+    const key = String(user._id);
+    const cached = embeddingCache.get(key);
+    if (cached && cached.raw === user.faceEmbedding) {
+        return cached.embedding;
+    }
+    const decryptedStr = decryptData(user.faceEmbedding);
+    if (!decryptedStr) return null;
+    const parsed = JSON.parse(decryptedStr);
+    if (!Array.isArray(parsed)) return null;
+    embeddingCache.set(key, { raw: user.faceEmbedding, embedding: parsed });
+    return parsed;
+}
+
 // Helper to mask names for medium confidence privacy
 function maskName(name) {
     if (!name) return "Unknown";
@@ -54,7 +72,9 @@ export const handleEmergencyScan = async (req, res) => {
 
         // Fetch all users who have opted in for emergency discovery
         // Include the faceEmbedding field which is normally hidden
-        const optedInUsers = await User.find({ faceEmbedding: { $exists: true, $ne: null } }).select('+faceEmbedding fullName bloodGroup allergies currentMedications previousDiseaseHistory emergencyContact familyContact');
+        const optedInUsers = await User.find({ faceEmbedding: { $exists: true, $ne: null } })
+            .select('+faceEmbedding fullName bloodGroup allergies currentMedications previousDiseaseHistory emergencyContact familyContact')
+            .lean();
 
         const candidates = [];
 
@@ -62,10 +82,9 @@ export const handleEmergencyScan = async (req, res) => {
             if (!user.faceEmbedding) continue;
 
             try {
-                const decryptedStr = decryptData(user.faceEmbedding);
-                if (!decryptedStr) continue;
+                const storedEmbedding = getDecryptedEmbedding(user);
+                if (!storedEmbedding) continue;
 
-                const storedEmbedding = JSON.parse(decryptedStr);
                 const similarity = cosineSimilarity(inputEmbedding, storedEmbedding);
                 
                 // Convert to percentage (0 to 1 -> 0 to 100)
@@ -179,7 +198,9 @@ export const handleEmergencyScanFast = async (req, res) => {
 
         // Fetch all users who have opted in for emergency discovery
         // Include the faceEmbedding field which is normally hidden
-        const optedInUsers = await User.find({ faceEmbedding: { $exists: true, $ne: null } }).select('+faceEmbedding fullName bloodGroup allergies currentMedications previousDiseaseHistory emergencyContact familyContact');
+        const optedInUsers = await User.find({ faceEmbedding: { $exists: true, $ne: null } })
+            .select('+faceEmbedding fullName bloodGroup allergies currentMedications previousDiseaseHistory emergencyContact familyContact')
+            .lean();
 
         const candidates = [];
 
@@ -187,10 +208,9 @@ export const handleEmergencyScanFast = async (req, res) => {
             if (!user.faceEmbedding) continue;
 
             try {
-                const decryptedStr = decryptData(user.faceEmbedding);
-                if (!decryptedStr) continue;
+                const storedEmbedding = getDecryptedEmbedding(user);
+                if (!storedEmbedding) continue;
 
-                const storedEmbedding = JSON.parse(decryptedStr);
                 const similarity = cosineSimilarity(inputEmbedding, storedEmbedding);
                 
                 // Convert to percentage (0 to 1 -> 0 to 100)

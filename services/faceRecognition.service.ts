@@ -13,24 +13,33 @@ const projectRoot = path.basename(parentDir) === 'dist' ? path.join(parentDir, '
 const modelsPath = path.join(projectRoot, 'face-models');
 
 let modelsLoaded = false;
+let initPromise: Promise<void> | null = null;
 
 /**
- * Initializes the face-api models
+ * Initializes the face-api models (deduplicated across concurrent calls)
  */
 export async function initFaceRecognition() {
     if (modelsLoaded) return;
-    try {
-        verboseLog('Loading face recognition models...');
-        await Promise.all([
-            faceapi.nets.ssdMobilenetv1.loadFromDisk(modelsPath),
-            faceapi.nets.faceLandmark68Net.loadFromDisk(modelsPath),
-            faceapi.nets.faceRecognitionNet.loadFromDisk(modelsPath),
-        ]);
-        modelsLoaded = true;
-        verboseLog('Face recognition models loaded successfully.');
-    } catch (error) {
-        console.error('Error loading face-api models:', error);
-    }
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+        try {
+            verboseLog('Loading face recognition models...');
+            await Promise.all([
+                faceapi.nets.ssdMobilenetv1.loadFromDisk(modelsPath),
+                faceapi.nets.faceLandmark68Net.loadFromDisk(modelsPath),
+                faceapi.nets.faceRecognitionNet.loadFromDisk(modelsPath),
+            ]);
+            modelsLoaded = true;
+            verboseLog('Face recognition models loaded successfully.');
+        } catch (error) {
+            console.error('Error loading face-api models:', error);
+        } finally {
+            initPromise = null;
+        }
+    })();
+
+    return initPromise;
 }
 
 /**
@@ -46,17 +55,15 @@ export async function getFaceEmbedding(imageBuffer) {
         const img = await loadImage(imageBuffer);
         
         // Downscale large images to keep CPU inference fast.
-        const MAX_WIDTH = 400;
-        let scale = 1;
-        if (img.width > MAX_WIDTH) {
-            scale = MAX_WIDTH / img.width;
-        }
+        const MAX_DIM = 320;
+        const scale = Math.min(1, MAX_DIM / Math.max(img.width, img.height));
 
-        const canvas = new Canvas(img.width * scale, img.height * scale);
+        const canvas = new Canvas(Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale)));
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-        const detection = await faceapi.detectSingleFace(canvas as any, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+        const detection = await faceapi
+            .detectSingleFace(canvas as any, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.35, maxResults: 1 }))
             .withFaceLandmarks()
             .withFaceDescriptor();
 

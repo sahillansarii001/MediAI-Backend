@@ -15,6 +15,7 @@ import { errorHandler } from './middleware/error.middleware.js';
 import { createRateLimiter } from './middleware/rateLimiter.middleware.js';
 import { initSocketServer } from './sockets/socketServer.js';
 import { startVideoCallReminderJob } from './jobs/videoCallReminderJob.js';
+import { initFaceRecognition } from './services/faceRecognition.service.js';
 import { redactPath, redactSensitive } from './utils/logSanitizer.js';
 
 import authRoutes from './routes/auth.routes.js';
@@ -117,6 +118,8 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 httpServer.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
+    // Preload face-recognition models in the background so the first emergency scan is fast
+    void initFaceRecognition().catch(() => {});
 });
 
 startVideoCallReminderJob(io);
