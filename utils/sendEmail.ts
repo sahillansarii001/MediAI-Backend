@@ -1,8 +1,9 @@
 import { Resend } from 'resend';
 import dotenv from 'dotenv';
 import { maskEmail } from './logSanitizer.js';
+import { verboseLog } from './logger.js';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 export interface SendEmailOptions {
   email: string;
@@ -23,7 +24,7 @@ const sendEmail = async (options: SendEmailOptions): Promise<void> => {
 
   if (!apiKey) {
     const maskedEmail = maskEmail(email);
-    console.log(`[Email] Resend is not configured. Email to ${maskedEmail} was skipped.`);
+    verboseLog(`[Email] Resend is not configured. Email to ${maskedEmail} was skipped.`);
     // Full email previews can contain OTPs and password reset links.
     // They are off by default and must never be enabled in shared or production logs.
     if (process.env.LOG_EMAIL_PREVIEW === 'true' && process.env.NODE_ENV !== 'production') {
@@ -55,7 +56,7 @@ const sendEmail = async (options: SendEmailOptions): Promise<void> => {
       throw new Error(error.message || 'Failed to send email via Resend');
     }
 
-    console.log('Email sent via Resend: %s', data?.id);
+    verboseLog('Email sent via Resend: %s', data?.id);
   } catch (error) {
     console.error('Failed to send email via Resend:', error);
     throw error;

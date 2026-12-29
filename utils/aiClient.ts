@@ -1,7 +1,8 @@
 import OpenAI from 'openai';
 import dotenv from 'dotenv';
+import { verboseLog } from './logger.js';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 /**
  * Supported Models & Endpoints:
@@ -59,6 +60,6 @@ export const getAIProviderConfig = (requestedModel?: string) => {
 const defaultConfig = getAIProviderConfig();
 const aiClient = defaultConfig.client;
 
-console.log(`[AI Client] Initialized. Primary Provider: ${defaultConfig.provider} | Model: ${defaultConfig.model}`);
+verboseLog(`[AI Client] Initialized. Primary Provider: ${defaultConfig.provider} | Model: ${defaultConfig.model}`);
 
 export default aiClient;

@@ -8,6 +8,7 @@ import Transaction from '../models/Transaction.js';
 import AuditLog from '../models/AuditLog.js';
 import SupportTicket from '../models/SupportTicket.js';
 import Notification from '../models/Notification.js';
+import PlatformSettings from '../models/PlatformSettings.js';
 import { createAuditLog } from '../utils/auditLogger.js';
 
 // ==========================================
@@ -628,17 +629,14 @@ export const getAnalytics = async (req, res) => {
 
 export const getPlatformSettings = async (req, res) => {
     try {
-        const adminUser = await User.findOne({ role: { $in: ['admin', 'super_admin'] } }).select('email');
-        res.status(200).json({
-            success: true,
-            data: {
-                platformName: 'MediAI Healthcare',
-                contactEmail: adminUser?.email || '',
-                emergencyDispatchEnabled: true,
-                maxGuestSOSPerHour: 10,
-                autoAssignEnabled: false
-            }
-        });
+        const defaultEmail = await User.findOne({ role: { $in: ['admin', 'super_admin'] } }).select('email').lean();
+        const settings = await PlatformSettings.findOneAndUpdate(
+            { key: 'platform' },
+            { $setOnInsert: { key: 'platform', supportEmail: defaultEmail?.email || 'mediaiofficial@gmail.com' } },
+            { new: true, upsert: true, setDefaultsOnInsert: true }
+        ).lean();
+
+        res.status(200).json({ success: true, data: settings });
     } catch (error) {
         console.error('getPlatformSettings error:', error.message);
         res.status(500).json({ success: false, message: 'Internal server error' });
@@ -647,18 +645,41 @@ export const getPlatformSettings = async (req, res) => {
 
 export const updatePlatformSettings = async (req, res) => {
     try {
-        // Placeholder for future SaaS settings update
+        const allowedFields = [
+            'platformName', 'supportEmail', 'maintenanceMode', 'registrationOpen',
+            'emailNotifs', 'smsNotifs', 'emergencyAlerts', 'appointmentReminders',
+            'requireEmailVerification', 'autoSuspendInactive', 'twoFactorAdmin',
+            'sessionTimeout', 'aiDiagnostics', 'aiRiskScoring', 'aiConfidenceThreshold'
+        ];
+        const updateData: Record<string, any> = {};
+        for (const field of allowedFields) {
+            if (req.body?.[field] !== undefined) updateData[field] = req.body[field];
+        }
+
+        if (updateData.sessionTimeout !== undefined) {
+            updateData.sessionTimeout = Math.max(1, Number(updateData.sessionTimeout) || 60);
+        }
+        if (updateData.aiConfidenceThreshold !== undefined) {
+            updateData.aiConfidenceThreshold = Math.max(0, Math.min(100, Number(updateData.aiConfidenceThreshold) || 75));
+        }
+
+        const settings = await PlatformSettings.findOneAndUpdate(
+            { key: 'platform' },
+            { $set: updateData, $setOnInsert: { key: 'platform' } },
+            { new: true, upsert: true, setDefaultsOnInsert: true }
+        ).lean();
+
         await createAuditLog({
             action: 'PLATFORM_SETTINGS_UPDATED',
             req,
             target: 'PlatformSettings',
-            details: req.body
+            details: updateData
         });
 
         res.status(200).json({
             success: true,
             message: 'Platform settings updated successfully',
-            data: req.body
+            data: settings
         });
     } catch (error) {
         console.error('updatePlatformSettings error:', error.message);

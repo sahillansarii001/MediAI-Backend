@@ -14,6 +14,7 @@ import {
 } from "../utils/authCookies.js";
 import crypto from "crypto";
 import { maskEmail } from "../utils/logSanitizer.js";
+import { verboseLog } from "../utils/logger.js";
 import sendEmail from "../utils/sendEmail.js";
 import { generateOTP } from "../utils/otp.js";
 import { isLoginLocked, recordLoginFailure, clearLoginFailures } from "../middleware/rateLimiter.middleware.js";
@@ -221,7 +222,7 @@ export const registerPatient = async (req, res, next) => {
               user.faceEmbedding = encryptData(JSON.stringify(embedding));
               user.emergencyEnabled = true;
               await user.save();
-              console.log(
+              verboseLog(
                 `[Patient Registration] Background face embedding completed for ${maskEmail(user.email)}`,
               );
             }
@@ -730,7 +731,7 @@ export const login = async (req, res, next) => {
 
     if (email) email = email.toLowerCase().trim();
 
-    console.log(
+    verboseLog(
       `[Login] Attempt for ${maskEmail(email)} as ${requestedRole || "unknown"}`,
     );
 
@@ -769,12 +770,12 @@ export const login = async (req, res, next) => {
           (user.role === "super_admin" && requestedRole === "admin") ||
           (user.role === "admin" && requestedRole === "super_admin")
         ) {
-          console.log(
+          verboseLog(
             `[Login] Role auto-corrected from ${requestedRole} to ${user.role}`,
           );
           // Accept it, don't nullify user
         } else {
-          console.log(
+          verboseLog(
             `[Login] Role mismatch: Found ${user.role} but requested ${requestedRole}`,
           );
           user = null;
@@ -782,7 +783,7 @@ export const login = async (req, res, next) => {
       }
     } else {
       // Fallback for cases where role is not provided - search User and Doctor concurrently
-      console.log("[Login] Performing fast concurrent user and doctor lookup");
+      verboseLog("[Login] Performing fast concurrent user and doctor lookup");
       const [foundUser, foundDoctor] = await Promise.all([
         User.findOne({ email }).select("+password +adminAccessCode").lean(),
         Doctor.findOne({ email }).select("+password").lean()
@@ -798,7 +799,7 @@ export const login = async (req, res, next) => {
     }
 
     if (!user) {
-      console.log("[Login] User not found or role mismatch");
+      verboseLog("[Login] User not found or role mismatch");
       await recordLoginFailure(loginKey);
       return res
         .status(401)
@@ -808,7 +809,7 @@ export const login = async (req, res, next) => {
     // Validate password
     const isMatch = await user.matchPassword(password);
     if (!isMatch) {
-      console.log("[Login] Password mismatch");
+      verboseLog("[Login] Password mismatch");
       await recordLoginFailure(loginKey);
       return res
         .status(401)
@@ -825,14 +826,14 @@ export const login = async (req, res, next) => {
         ? "active"
         : "suspended";
     if (accountStatus === "suspended") {
-      console.log("[Login] Account suspended");
+      verboseLog("[Login] Account suspended");
       return res
         .status(403)
         .json({ success: false, message: "Account is suspended" });
     }
 
     if (user.isVerified === false) {
-      console.log("[Login] Account not verified");
+      verboseLog("[Login] Account not verified");
       // Check if it's an approved doctor (or pending)
       const isApprovedDoctor =
         isDoctor && user.verificationStatus === "approved";
@@ -853,7 +854,7 @@ export const login = async (req, res, next) => {
             message: `Hello,\n\nWe received a login attempt for your unverified account. Your new verification code is: ${otp}\n\nThis code will expire in 10 minutes.\n\nBest regards,\nThe MediAI Team`,
             html: getOtpTemplate(otp),
           });
-          console.log(`[Login] Resent OTP to ${maskEmail(user.email)}`);
+          verboseLog(`[Login] Resent OTP to ${maskEmail(user.email)}`);
         } catch (error) {
           console.error("Email sending failed during login", error);
         }

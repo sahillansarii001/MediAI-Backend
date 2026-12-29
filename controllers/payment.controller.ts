@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import Razorpay from 'razorpay';
 
 import CONSULTATION_PRICING from '../config/consultationPricing.js';
+import { formatDoctorName } from '../utils/doctorName.js';
 
 const getRazorpay = () => {
     if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) return null;
@@ -35,8 +36,7 @@ export const createCheckoutSession = async (req, res, next) => {
             if (!item) return res.status(404).json({ success: false, message: 'Appointment not found' });
             if (!isAdmin && !ownsItem(item)) return res.status(403).json({ success: false, message: 'Not authorized to pay for this appointment' });
             amount = item.amount || 500;
-            const doctorName = String(item.doctor.fullName || '').replace(/^Dr\.?\s*/i, '');
-            itemName = `Consultation with Dr. ${doctorName}`;
+            itemName = `Consultation with ${formatDoctorName(item.doctor.fullName)}`;
         } else if (type === 'medicine_order') {
             item = await MedicineOrder.findById(itemId);
             if (!item) return res.status(404).json({ success: false, message: 'Order not found' });

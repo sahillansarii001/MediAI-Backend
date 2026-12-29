@@ -5,6 +5,8 @@ import Doctor from '../models/Doctor.js';
 import { computeDoctorStatus } from '../utils/doctorStatus.js';
 import aiClient from '../utils/aiClient.js';
 import Notification from '../models/Notification.js';
+import { formatDoctorName } from '../utils/doctorName.js';
+import { verboseLog } from '../utils/logger.js';
 
 // @desc    Create consultation chat
 // @route   POST /api/chats
@@ -92,7 +94,7 @@ export const sendMessage = async (req, res, next) => {
                 if (computed === 'break') {
                     return res.status(400).json({
                         success: false,
-                        message: `Dr. ${doctorDoc.fullName} is currently on break. Message sending is temporarily paused.`
+                        message: `${formatDoctorName(doctorDoc.fullName)} is currently on break. Message sending is temporarily paused.`
                     });
                 }
 
@@ -329,7 +331,7 @@ export const requestConsultation = async (req, res, next) => {
     try {
         const { doctorId, resume, mode, features, callScheduleType, scheduledTime } = req.body;
         const requestedFeatures = features || (mode ? [mode] : ['chat']);
-        console.log(`[Chat Request] Patient clicked Start Chat: Patient ${req.user._id} with Doctor ${doctorId}, resume: ${resume}, features: ${requestedFeatures}, scheduleType: ${callScheduleType}`);
+        verboseLog(`[Chat Request] Patient clicked Start Chat: Patient ${req.user._id} with Doctor ${doctorId}, resume: ${resume}, features: ${requestedFeatures}, scheduleType: ${callScheduleType}`);
 
         // If resuming, check for an existing active chat first
         if (resume) {
@@ -339,13 +341,13 @@ export const requestConsultation = async (req, res, next) => {
                 status: 'active'
             });
             if (activeChat) {
-                console.log(`[Chat Request] Resuming active chat for patient ${req.user._id} and doctor ${doctorId}`);
+                verboseLog(`[Chat Request] Resuming active chat for patient ${req.user._id} and doctor ${doctorId}`);
                 return res.status(200).json({ success: true, data: activeChat });
             }
         }
 
         // Close/end any stale active or requested chat sessions between this patient-doctor pair
-        console.log(`[Chat Request] Ending any stale chats between patient ${req.user._id} and doctor ${doctorId}`);
+        verboseLog(`[Chat Request] Ending any stale chats between patient ${req.user._id} and doctor ${doctorId}`);
         await Chat.updateMany(
             { patient: req.user._id, doctor: doctorId, status: { $in: ['active', 'requested', 'doctor-requested', 'accepted'] } },
             { $set: { status: 'ended' } }
@@ -359,7 +361,7 @@ export const requestConsultation = async (req, res, next) => {
         });
 
         // Create a fresh 'requested' pending chat request
-        console.log(`[Chat Request] Creating a fresh pending requested chat session.`);
+        verboseLog(`[Chat Request] Creating a fresh pending requested chat session.`);
         const chatData: Record<string, any> = {
             patient: req.user._id,
             doctor: doctorId,
@@ -381,7 +383,7 @@ export const requestConsultation = async (req, res, next) => {
 
         const chat = await Chat.create(chatData);
 
-        console.log(`[Chat Request] Chat request created with chatId: ${chat._id}`);
+        verboseLog(`[Chat Request] Chat request created with chatId: ${chat._id}`);
 
         // If patient scheduled the call for later, also create a notification for the doctor
         const Notification = (await import('../models/Notification.js')).default;
@@ -401,7 +403,7 @@ export const requestConsultation = async (req, res, next) => {
         const populatedChat = await Chat.findById(chat._id).populate('patient', 'fullName');
         const io = req.app.get('io');
         if (io) {
-            console.log(`[Chat Request] Emitting newChatRequest to doctor room: doctor_${doctorId}`);
+            verboseLog(`[Chat Request] Emitting newChatRequest to doctor room: doctor_${doctorId}`);
             io.to(`doctor_${doctorId}`).emit("newChatRequest", populatedChat);
         } else {
             console.warn(`[Chat Request Warning] Socket.io server not found on app instance.`);
@@ -420,7 +422,7 @@ export const requestConsultation = async (req, res, next) => {
 export const respondToConsultation = async (req, res, next) => {
     try {
         const { status, scheduledTime, doctorCallTime } = req.body; // status: 'active' or 'rescheduled'
-        console.log(`[Chat Respond] Doctor ${req.user._id} responding to Chat ${req.params.id} with status: ${status}`);
+        verboseLog(`[Chat Respond] Doctor ${req.user._id} responding to Chat ${req.params.id} with status: ${status}`);
         
         const chat = await Chat.findById(req.params.id);
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });
@@ -451,7 +453,7 @@ export const respondToConsultation = async (req, res, next) => {
 
         // If the doctor accepts the chat, automatically transition any other orphaned 'requested' chats for this patient-doctor pair to 'ended'
         if (status === 'active') {
-            console.log(`[Chat Respond] Chat accepted. Cleaning up other pending requested chats for patient ${chat.patient} and doctor ${chat.doctor}`);
+            verboseLog(`[Chat Respond] Chat accepted. Cleaning up other pending requested chats for patient ${chat.patient} and doctor ${chat.doctor}`);
             await Chat.updateMany(
                 {
                     patient: chat.patient,
@@ -480,17 +482,17 @@ export const respondToConsultation = async (req, res, next) => {
         // Notifications
         const Notification = (await import('../models/Notification.js')).default;
         if (status === 'rescheduled') {
-            console.log(`[Chat Respond] Chat was rescheduled. Creating patient notification...`);
+            verboseLog(`[Chat Respond] Chat was rescheduled. Creating patient notification...`);
             await Notification.create({
                 recipient: chat.patient,
                 recipientModel: 'User',
                 type: 'appointment_update',
                 title: 'Consultation Rescheduled',
-                message: `Dr. ${req.user.fullName} has scheduled your consultation for ${chat.scheduledTime || scheduledTime}.`,
+                message: `${formatDoctorName(req.user.fullName)} has scheduled your consultation for ${chat.scheduledTime || scheduledTime}.`,
                 route: '/patient/appointments',
                 relatedId: chat.appointment || undefined
             });
-            console.log(`[Chat Respond] Notification created successfully.`);
+            verboseLog(`[Chat Respond] Notification created successfully.`);
         } else if (status === 'active' && doctorCallTime) {
             const formattedTime = new Date(doctorCallTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
             await Notification.create({
@@ -498,7 +500,7 @@ export const respondToConsultation = async (req, res, next) => {
                 recipientModel: 'User',
                 type: 'appointment_update',
                 title: 'Doctor Set Call Time',
-                message: `Dr. ${req.user.fullName} accepted your video consultation and scheduled the call for ${formattedTime}.`,
+                message: `${formatDoctorName(req.user.fullName)} accepted your video consultation and scheduled the call for ${formattedTime}.`,
                 route: '/patient/appointments'
             });
         }
@@ -611,7 +613,7 @@ export const cancelConsultation = async (req, res, next) => {
         // Emit cancel event to the doctor
         const io = req.app.get('io');
         if (io) {
-            console.log(`[Chat Request] Emitting cancelChatRequest to doctor room: doctor_${chat.doctor}`);
+            verboseLog(`[Chat Request] Emitting cancelChatRequest to doctor room: doctor_${chat.doctor}`);
             io.to(`doctor_${chat.doctor}`).emit("cancelChatRequest", { chatId: chat._id });
         }
 
@@ -687,7 +689,7 @@ export const deleteChat = async (req, res, next) => {
 export const doctorRequestConsultation = async (req, res, next) => {
     try {
         const { patientId } = req.body;
-        console.log(`[Chat Request] Doctor ${req.user._id} initiated chat with Patient ${patientId}`);
+        verboseLog(`[Chat Request] Doctor ${req.user._id} initiated chat with Patient ${patientId}`);
 
         // Check if there is an active chat already
         const activeChat = await Chat.findOne({
@@ -728,7 +730,7 @@ export const doctorRequestConsultation = async (req, res, next) => {
         const populatedChat = await Chat.findById(chat._id).populate('doctor', 'fullName specialization');
         const io = req.app.get('io');
         if (io) {
-            console.log(`[Chat Request] Emitting doctorChatRequest to patient room: patient_${patientId}`);
+            verboseLog(`[Chat Request] Emitting doctorChatRequest to patient room: patient_${patientId}`);
             io.to(`patient_${patientId}`).emit("doctorChatRequest", populatedChat);
         }
 
@@ -776,7 +778,7 @@ export const sendFollowUp = async (req, res, next) => {
             await Notification.create({
                 recipient: patientId,
                 recipientModel: 'User',
-                title: `New message from Dr. ${chat.doctor?.fullName || 'Doctor'}`,
+                title: `New message from ${formatDoctorName(chat.doctor?.fullName)}`,
                 message: savedMessage.content.length > 50 ? savedMessage.content.substring(0, 50) + '...' : savedMessage.content,
                 type: 'general',
                 route: `/patient/chat?chatId=${chat._id}`,
@@ -789,7 +791,7 @@ export const sendFollowUp = async (req, res, next) => {
         // Emit to the patient's personal room for the notification popup + sound
         const io = req.app.get('io');
         if (io) {
-            console.log(`[Follow-Up] Emitting doctorFollowUpMessage to patient_${patientId}`);
+            verboseLog(`[Follow-Up] Emitting doctorFollowUpMessage to patient_${patientId}`);
             io.to(`patient_${patientId}`).emit('doctorFollowUpMessage', {
                 chatId: chat._id,
                 doctorName: chat.doctor?.fullName || 'Your Doctor',
@@ -827,7 +829,7 @@ export const sendFollowUp = async (req, res, next) => {
 export const patientRespondToConsultation = async (req, res, next) => {
     try {
         const { status } = req.body; // status: 'active' or 'declined'
-        console.log(`[Chat Respond] Patient ${req.user._id} responding to Chat ${req.params.id} with status: ${status}`);
+        verboseLog(`[Chat Respond] Patient ${req.user._id} responding to Chat ${req.params.id} with status: ${status}`);
         
         const chat = await Chat.findById(req.params.id);
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });

@@ -1,5 +1,6 @@
 import MedicineOrder from '../models/MedicineOrder.js';
 import MedicineStock from '../models/MedicineStock.js';
+import { verboseLog } from '../utils/logger.js';
 
 // @desc    Create new order
 // @route   POST /api/medicine-orders
@@ -150,7 +151,7 @@ export const updateOrderStatus = async (req, res, next) => {
         const io = req.app.get('io');
         if (io) {
             io.to(`patient_${order.patient._id.toString()}`).emit('orderStatusUpdated', order);
-            console.log(`[Socket] Emitted orderStatusUpdated to patient room: patient_${order.patient._id.toString()}`);
+            verboseLog(`[Socket] Emitted orderStatusUpdated to patient room: patient_${order.patient._id.toString()}`);
         }
 
         res.status(200).json({ success: true, data: order });
@@ -199,7 +200,7 @@ export const deleteOrder = async (req, res, next) => {
         if (io) {
             io.to('admin_room').emit('orderDeletedAdmin', order._id);
             io.to(`patient_${order.patient.toString()}`).emit('orderDeletedPatient', order._id);
-            console.log(`[Socket] Emitted order deletion sync for order ID: ${order._id}`);
+            verboseLog(`[Socket] Emitted order deletion sync for order ID: ${order._id}`);
         }
 
         res.status(200).json({ success: true, data: {} });

@@ -5,6 +5,7 @@ import Chat from '../models/Chat.js';
 import User from '../models/User.js';
 import Doctor from '../models/Doctor.js';
 import { corsOriginHandler } from '../config/cors.js';
+import { verboseLog } from '../utils/logger.js';
 
 const extractToken = (socket) => {
     const authToken = socket.handshake.auth?.token;
@@ -97,7 +98,7 @@ export function initSocketServer(httpServer) {
     };
 
     io.on('connection', (socket: any) => {
-        console.log(`[Socket] Client connected (${socket.user.role})`);
+        verboseLog(`[Socket] Client connected (${socket.user.role})`);
 
         socket.on('joinRoom', async (room) => {
             try {
@@ -124,7 +125,7 @@ export function initSocketServer(httpServer) {
                     : String(chat.patient) === socket.user._id;
                 if (!isParticipant) return;
 
-                console.log(`[Socket] Call signaling handled for chat ${callData.chatId}`);
+                verboseLog(`[Socket] Call signaling handled for chat ${callData.chatId}`);
                 const incomingCallPayload = {
                     signal: callData.signalData,
                     from: callData.from,
@@ -188,7 +189,7 @@ export function initSocketServer(httpServer) {
         });
 
         socket.on('disconnect', () => {
-            console.log(`[Socket] Client disconnected (${socket.user?.role})`);
+            verboseLog(`[Socket] Client disconnected (${socket.user?.role})`);
         });
     });
 

@@ -1,5 +1,7 @@
 import Chat from '../models/Chat.js';
 import Notification from '../models/Notification.js';
+import { formatDoctorName } from '../utils/doctorName.js';
+import { verboseLog } from '../utils/logger.js';
 
 const CHECK_INTERVAL_MS = 30 * 1000;
 const REMINDER_LEAD_MS = 10 * 60 * 1000;
@@ -50,7 +52,7 @@ export function startVideoCallReminderJob(io) {
                     recipientModel: 'User',
                     type: 'appointment_update',
                     title: 'Video Call Reminder',
-                    message: `Reminder: Your video consultation with Dr. ${doctorName} is scheduled for ${timeLabel}.`,
+                    message: `Reminder: Your video consultation with ${formatDoctorName(doctorName)} is scheduled for ${timeLabel}.`,
                     route: `/patient/video-call?chatId=${chat._id}&isVideo=true`
                 });
 
@@ -65,7 +67,7 @@ export function startVideoCallReminderJob(io) {
                     timeStr: timeLabel
                 });
 
-                console.log(`[VideoCallReminder] Sent for chat ${chat._id} at ${timeLabel}`);
+                verboseLog(`[VideoCallReminder] Sent for chat ${chat._id} at ${timeLabel}`);
             }
         } catch (error) {
             console.error('[VideoCallReminder] Job error:', error.message);

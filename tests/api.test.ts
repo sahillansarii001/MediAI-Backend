@@ -40,6 +40,23 @@ const T = {};
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+const nextWeekday = (dayIndex, minDaysAhead = 1) => {
+    const d = new Date();
+    d.setUTCHours(12, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() + minDaysAhead);
+    while (d.getUTCDay() !== dayIndex) d.setUTCDate(d.getUTCDate() + 1);
+    return d;
+};
+const toNoonIso = (d) => `${d.toISOString().slice(0, 10)}T12:00:00.000Z`;
+const APPT_MONDAY_ISO = toNoonIso(nextWeekday(1));
+const APPT_TUESDAY_DATE = nextWeekday(1);
+APPT_TUESDAY_DATE.setUTCDate(APPT_TUESDAY_DATE.getUTCDate() + 1);
+const APPT_TUESDAY_ISO = toNoonIso(APPT_TUESDAY_DATE);
+const APPT_WEDNESDAY_DATE = nextWeekday(1);
+APPT_WEDNESDAY_DATE.setUTCDate(APPT_WEDNESDAY_DATE.getUTCDate() + 2);
+const APPT_WEDNESDAY_ISO = toNoonIso(APPT_WEDNESDAY_DATE);
+const APPT_SUNDAY_ISO = toNoonIso(nextWeekday(0));
+
 async function waitFor(fn, timeout = 3000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
@@ -595,13 +612,13 @@ describe('4. Appointments flow', () => {
     test('create appointment validations: doctor not found 404, unavailable day 400, missing fields 400', async () => {
         let r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(new mongoose.Types.ObjectId()), date: '2026-12-28T12:00:00.000Z', time: '10:00', consultationType: 'online', reason: 'x' }
+            body: { doctor: String(new mongoose.Types.ObjectId()), date: APPT_MONDAY_ISO, time: '10:00', consultationType: 'online', reason: 'x' }
         });
         assert.equal(r.status, 404);
 
         r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-27T12:00:00.000Z', time: '10:00', consultationType: 'online', reason: 'x' }
+            body: { doctor: String(s.doctor1._id), date: APPT_SUNDAY_ISO, time: '10:00', consultationType: 'online', reason: 'x' }
         });
         assert.equal(r.status, 400);
         assert.match(r.data.message, /not availabe/i);
@@ -617,7 +634,7 @@ describe('4. Appointments flow', () => {
         assert.equal(r.status, 200);
         r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '13:30', consultationType: 'online', reason: 'x' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '13:30', consultationType: 'online', reason: 'x' }
         });
         assert.equal(r.status, 400);
         assert.match(r.data.message, /break/i);
@@ -636,12 +653,12 @@ describe('4. Appointments flow', () => {
 
         r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '16:00', consultationType: 'online', reason: 'First' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '16:00', consultationType: 'online', reason: 'First' }
         });
         assert.equal(r.status, 201);
         r = await api('POST', '/appointments', {
             token: T.patient2,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '16:00', consultationType: 'online', reason: 'Double' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '16:00', consultationType: 'online', reason: 'Double' }
         });
         assert.equal(r.status, 400);
         assert.match(r.data.message, /already has an appointment/i);
@@ -649,13 +666,13 @@ describe('4. Appointments flow', () => {
         await api('PATCH', '/auth/profile', { token: T.doctor1, body: { dailyBreak: { enabled: true, startTime: '22:00', endTime: '06:00' } } });
         r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '23:00', consultationType: 'online', reason: 'Overnight' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '23:00', consultationType: 'online', reason: 'Overnight' }
         });
         assert.equal(r.status, 400);
         assert.match(r.data.message, /break/i);
         r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '05:00', consultationType: 'online', reason: 'Overnight early' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '05:00', consultationType: 'online', reason: 'Overnight early' }
         });
         assert.equal(r.status, 400);
         assert.match(r.data.message, /break/i);
@@ -665,7 +682,7 @@ describe('4. Appointments flow', () => {
     test('patient creates appointment -> pending, doctor notified', async () => {
         const r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '10:00', consultationType: 'online', reason: 'Chest pain' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '10:00', consultationType: 'online', reason: 'Chest pain' }
         });
         assert.equal(r.status, 201);
         assert.equal(r.data.data.status, 'pending');
@@ -729,7 +746,7 @@ describe('4. Appointments flow', () => {
     });
 
     test('reschedule by doctor -> pending_reschedule_by_doctor, patient notified; accept -> scheduled', async () => {
-        let r = await api('PUT', `/appointments/${s.appt1}`, { token: T.doctor1, body: { date: '2026-12-29T12:00:00.000Z', time: '11:00' } });
+        let r = await api('PUT', `/appointments/${s.appt1}`, { token: T.doctor1, body: { date: APPT_TUESDAY_ISO, time: '11:00' } });
         assert.equal(r.status, 200);
         assert.equal(r.data.data.status, 'pending_reschedule_by_doctor');
         const notif = await waitFor(() => Notification.findOne({ recipient: s.patient._id, title: 'Appointment Rescheduled by Doctor' }));
@@ -745,7 +762,7 @@ describe('4. Appointments flow', () => {
     test('cancel appointment -> notification, excluded from doctor active list; delete appointment 200 then 404', async () => {
         let r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '10:30', consultationType: 'offline', reason: 'Follow-up' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '10:30', consultationType: 'offline', reason: 'Follow-up' }
         });
         assert.equal(r.status, 201);
         const appt2 = r.data.data._id;
@@ -761,7 +778,7 @@ describe('4. Appointments flow', () => {
 
         r = await api('POST', '/appointments', {
             token: T.patient,
-            body: { doctor: String(s.doctor1._id), date: '2026-12-28T12:00:00.000Z', time: '10:45', consultationType: 'online', reason: 'Temp' }
+            body: { doctor: String(s.doctor1._id), date: APPT_MONDAY_ISO, time: '10:45', consultationType: 'online', reason: 'Temp' }
         });
         const appt3 = r.data.data._id;
         r = await api('DELETE', `/appointments/${appt3}`, { token: T.doctor1 });
@@ -1734,10 +1751,10 @@ describe('15. Super admin platform controls', () => {
     test('platform settings get and update with audit log', async () => {
         let r = await api('GET', '/super-admin/settings', { token: T.superAdmin });
         assert.equal(r.status, 200);
-        assert.equal(r.data.data.platformName, 'MediAI Healthcare');
-        r = await api('PUT', '/super-admin/settings', { token: T.superAdmin, body: { maxGuestSOSPerHour: 20 } });
+        assert.equal(r.data.data.platformName, 'MediAI Ecosystem');
+        r = await api('PUT', '/super-admin/settings', { token: T.superAdmin, body: { sessionTimeout: 20 } });
         assert.equal(r.status, 200);
-        assert.equal(r.data.data.maxGuestSOSPerHour, 20);
+        assert.equal(r.data.data.sessionTimeout, 20);
         const audit = await waitFor(() => AuditLog.findOne({ action: 'PLATFORM_SETTINGS_UPDATED' }));
         assert.ok(audit);
     });
@@ -2120,7 +2137,7 @@ describe('19. Defect fixes: uploads, routes, validation and ownership checks', (
 
         // Appointment cancelled by unrelated patient
         const appt = await Appointment.create({
-            patient: s.patient._id, doctor: s.doctor1._id, date: new Date('2026-12-29T12:00:00.000Z'),
+            patient: s.patient._id, doctor: s.doctor1._id, date: new Date(APPT_TUESDAY_ISO),
             time: '12:00', consultationType: 'online', reason: 'Probe'
         });
         r = await api('PUT', `/appointments/${appt._id}`, { token: T.patient2, body: { status: 'cancelled' } });
@@ -2235,7 +2252,7 @@ describe('20. Second-pass findings: socket auth, login lockout, realtime events,
 
             // Cancel an appointment -> appointmentCancelledAdmin event on admin room
             const appt = await Appointment.create({
-                patient: s.patient._id, doctor: s.doctor1._id, date: new Date('2026-12-29T09:30:00.000Z'),
+                patient: s.patient._id, doctor: s.doctor1._id, date: new Date(APPT_TUESDAY_ISO),
                 time: '15:00', consultationType: 'online', reason: 'Socket cancel probe'
             });
             const canc = await api('PUT', `/appointments/${appt._id}`, { token: T.patient, body: { status: 'cancelled' } });
@@ -2321,7 +2338,7 @@ describe('21. Final audit pass: auth bypass, suspension, validation and field sa
     test('appointment updates cannot change payment fields and only allow role statuses', async () => {
         let r = await api('POST', '/appointments', {
             token: T.patient2,
-            body: { doctor: String(s.doctor2._id), date: '2027-01-04T12:00:00.000Z', time: '10:30', consultationType: 'online', reason: 'Audit probe' }
+            body: { doctor: String(s.doctor2._id), date: APPT_WEDNESDAY_ISO, time: '10:30', consultationType: 'online', reason: 'Audit probe' }
         });
         assert.equal(r.status, 201);
         const apptId = r.data.data._id;
@@ -2386,7 +2403,7 @@ describe('21. Final audit pass: auth bypass, suspension, validation and field sa
 
     test('payment webhook is idempotent and creates one transaction', async () => {
         const appt = await Appointment.create({
-            patient: s.patient._id, doctor: s.doctor1._id, date: new Date('2027-01-05T10:00:00.000Z'),
+            patient: s.patient._id, doctor: s.doctor1._id, date: new Date(APPT_TUESDAY_ISO),
             time: '10:00', consultationType: 'online', reason: 'Idempotent probe'
         });
         let r = await api('POST', '/payment/simulate-webhook', { token: T.patient, body: { type: 'appointment', itemId: appt._id } });
@@ -2403,7 +2420,7 @@ describe('21. Final audit pass: auth bypass, suspension, validation and field sa
 
     test('a paid appointment allows chat creation for its patient and doctor', async () => {
         const appt = await Appointment.create({
-            patient: s.patient2._id, doctor: s.doctor1._id, date: new Date('2027-01-06T10:00:00.000Z'),
+            patient: s.patient2._id, doctor: s.doctor1._id, date: new Date(APPT_WEDNESDAY_ISO),
             time: '10:00', consultationType: 'online', reason: 'Paid chat probe',
             status: 'scheduled', paymentStatus: 'paid'
         });

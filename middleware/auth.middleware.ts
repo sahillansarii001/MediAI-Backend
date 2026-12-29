@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Doctor from '../models/Doctor.js';
 import { maskEmail } from '../utils/logSanitizer.js';
+import { verboseLog } from '../utils/logger.js';
 
 export const protect = async (req, res, next) => {
     let token;
@@ -49,7 +50,7 @@ export const protect = async (req, res, next) => {
             req.user.role = userObj.role;
             req.user.id = String(userObj._id);
             
-            console.log(`[Auth] Authenticated: ${maskEmail(req.user.email)} as ${req.user.role}`);
+            verboseLog(`[Auth] Authenticated: ${maskEmail(req.user.email)} as ${req.user.role}`);
             
             next();
         } catch (error) {

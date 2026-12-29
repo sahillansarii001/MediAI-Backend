@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-dotenv.config();
+dotenv.config({ quiet: true });
 
 import http from 'http';
 import path from 'path';
@@ -36,6 +36,7 @@ import healthVitalsRoutes from './routes/healthVitals.routes.js';
 import patientActivityRoutes from './routes/patientActivity.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
+import settingsRoutes from './routes/settings.routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,14 +68,15 @@ app.use('/uploads', express.static(path.join(projectRoot, 'uploads'), {
 app.use(express.json({ limit: '1mb' }));
 
 const LOG_REQUEST_BODIES = process.env.LOG_REQUEST_BODIES === 'true';
+const LOG_REQUESTS = process.env.LOG_REQUESTS === 'true' || process.env.LOG_VERBOSE === 'true';
 
 app.use((req, _res, next) => {
-    if (req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
+    if (LOG_REQUESTS && req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
         // Do not log query strings or request bodies: they can contain tokens, OTPs and health data.
         const pathOnly = (req.originalUrl || req.url || '').split('?')[0];
         console.log(`[${new Date().toISOString()}] ${req.method} ${pathOnly}`);
     }
-    if (LOG_REQUEST_BODIES && req.method !== 'GET' && req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
+    if (LOG_REQUEST_BODIES && LOG_REQUESTS && req.method !== 'GET' && req.method !== 'OPTIONS' && process.env.NODE_ENV !== 'test') {
         console.log('Body:', JSON.stringify(redactSensitive(req.body), null, 2));
     }
     next();
@@ -89,6 +91,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/doctors', doctorRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/super-admin', superAdminRoutes);
+app.use('/api/settings', settingsRoutes);
 app.use('/api/appointments', appointmentRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/medicines', medicineReminderRoutes);

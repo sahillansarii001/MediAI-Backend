@@ -4,6 +4,7 @@ import Doctor from '../models/Doctor.js';
 import HealthVitals from '../models/HealthVitals.js';
 import { computeDoctorStatus } from '../utils/doctorStatus.js';
 import { createAuditLog } from '../utils/auditLogger.js';
+import { verboseLog } from '../utils/logger.js';
 
 // @desc    AI Symptom Checker
 // @route   POST /api/ai/symptom-check
@@ -11,7 +12,7 @@ import { createAuditLog } from '../utils/auditLogger.js';
 export const symptomCheck = async (req, res, next) => {
     try {
         const { symptoms, previousMessages = [], mode, imageUrl } = req.body;
-        console.log("check", symptoms, "mode:", mode, "imageUrl:", imageUrl ? "present" : "none");
+        verboseLog("check", symptoms, "mode:", mode, "imageUrl:", imageUrl ? "present" : "none");
         if (!symptoms && !imageUrl) {
             return res.status(400).json({ success: false, message: 'Please provide symptoms or an image' });
         }
@@ -196,7 +197,7 @@ export const symptomCheck = async (req, res, next) => {
             // Automatic failover between primary model and fallback model
             try {
                 const fallbackModel = activeAI.fallbackModel || (activeAI.provider === 'Groq' ? 'allam-2-7b' : 'gemini-3.8-flash');
-                console.log(`[AI Engine] Retrying with failover model: ${fallbackModel}...`);
+                verboseLog(`[AI Engine] Retrying with failover model: ${fallbackModel}...`);
                 response = await clientToUse.chat.completions.create({
                     model: fallbackModel,
                     messages,
@@ -206,7 +207,7 @@ export const symptomCheck = async (req, res, next) => {
                 // If primary provider completely failed, attempt alternate provider (Gemini <-> Groq)
                 const alternateProvider = activeAI.provider === 'Google Gemini' ? 'qwen/qwen3.8-27b' : 'gemini-3.5-flash-lite';
                 const altAI = getAIProviderConfig(alternateProvider);
-                console.log(`[AI Engine] Switching provider to ${altAI.provider} (${altAI.model})...`);
+                verboseLog(`[AI Engine] Switching provider to ${altAI.provider} (${altAI.model})...`);
                 response = await altAI.client.chat.completions.create({
                     model: altAI.model,
                     messages,
@@ -288,7 +289,7 @@ export const symptomCheck = async (req, res, next) => {
         aiResponse.recommendedDoctors = recommendedDoctors;
 
         res.status(200).json({ success: true, data: aiResponse });
-    } catch (error) {
+        } catch (error) {
         console.error('AI Symptom Check Error:', error.response?.data || error.message || error);
         
         let errorMessage = "AI request failed. Please try again.";
@@ -300,7 +301,7 @@ export const symptomCheck = async (req, res, next) => {
         } else if (statusCode === 400 && typeof apiError === 'string' && apiError.toLowerCase().includes('decommissioned')) {
              errorMessage = "The Groq AI Vision model has been permanently decommissioned by the provider.";
         } else if (statusCode === 429) {
-             errorMessage = "Too many requests. Please wait a moment before sending another message.";
+            errorMessage = "Too many requests. Please wait a moment before sending another message.";
         }
 
         res.status(statusCode).json({ 
@@ -308,5 +309,130 @@ export const symptomCheck = async (req, res, next) => {
             message: errorMessage,
             error: apiError
         });
+    }
+};
+
+// @desc    Doctor AI Diagnosis Assistant
+// @route   POST /api/ai/doctor-diagnosis
+// @access  Private (Doctor)
+export const doctorAiDiagnosis = async (req, res) => {
+    try {
+        const patientName = String(req.body?.patientName || '').trim();
+        const age = String(req.body?.age || '').trim();
+        const sex = String(req.body?.sex || '').trim();
+        const knownIssues = String(req.body?.knownIssues || '').trim();
+        const symptoms = String(req.body?.symptoms || '').trim();
+
+        if (symptoms.length < 5) {
+            return res.status(400).json({ success: false, message: 'Please describe the patient symptoms.' });
+        }
+
+        const systemPrompt = `You are MediAI Clinical Decision Support for licensed doctors.
+            Analyze the patient context and reported symptoms and return ONLY valid JSON.
+
+            Return this exact JSON shape:
+            {
+              "primaryCondition": "string",
+              "riskLevel": "Low | Moderate | High | Critical",
+              "summary": "short clinical summary",
+              "differentials": [
+                {
+                  "condition": "string",
+                  "description": "one sentence explanation",
+                  "matchPercent": 0-100,
+                  "supportingFactors": ["string"],
+                  "recommendedTests": ["string"]
+                }
+              ],
+              "treatmentPlan": "multi-line suggested treatment plan with follow-up advice"
+            }
+
+            Rules:
+            1. Provide 2 to 5 differential diagnoses, highest match first.
+            2. matchPercent must be a number from 0 to 100.
+            3. Use the patient age, sex, known issues and symptoms.
+            4. Do not claim a definitive diagnosis. This is clinical decision support only.
+            5. Mention urgent red flags when the case is high risk.
+            6. Keep recommended tests practical and specific.`;
+
+        const userPrompt = `Patient context:
+- Name: ${patientName || 'Not provided'}
+- Age: ${age || 'Unknown'}
+- Sex: ${sex || 'Unknown'}
+- Known issues: ${knownIssues || 'None reported'}
+
+Reported symptoms:
+${symptoms}`;
+
+        const messages: Array<{ role: 'system' | 'user'; content: string }> = [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+        ];
+
+        const { getAIProviderConfig } = await import('../utils/aiClient.js');
+        const activeAI = getAIProviderConfig();
+        const aiOptions = { model: activeAI.model, messages, response_format: { type: 'json_object' as const } };
+
+        let response;
+        try {
+            response = await activeAI.client.chat.completions.create(aiOptions);
+        } catch (initialError) {
+            console.warn(`[AI Diagnosis] Primary model failed:`, initialError.message || initialError);
+            try {
+                response = await activeAI.client.chat.completions.create({ ...aiOptions, model: activeAI.fallbackModel });
+            } catch (fallbackError) {
+                const alternateProvider = activeAI.provider === 'Google Gemini' ? 'qwen/qwen3.8-27b' : 'gemini-3.5-flash-lite';
+                const altAI = getAIProviderConfig(alternateProvider);
+                response = await altAI.client.chat.completions.create({ ...aiOptions, model: altAI.model });
+            }
+        }
+
+        const rawText = String(response.choices?.[0]?.message?.content || '').trim();
+        const cleanJson = rawText.replace(/^```json\s*/, '').replace(/```\s*$/, '').trim();
+        let parsed;
+        try {
+            parsed = JSON.parse(cleanJson);
+        } catch (parseError) {
+            console.error('[AI Diagnosis] Failed to parse model JSON:', parseError.message);
+            return res.status(502).json({ success: false, message: 'AI returned an invalid response. Please try again.' });
+        }
+
+        const toList = (value) => Array.isArray(value) ? value.map((item) => String(item || '').trim()).filter(Boolean) : [];
+        const differentials = (Array.isArray(parsed.differentials) ? parsed.differentials : [])
+            .map((item) => ({
+                condition: String(item?.condition || 'Unnamed condition').trim(),
+                description: String(item?.description || '').trim(),
+                matchPercent: Math.max(0, Math.min(100, Math.round(Number(item?.matchPercent) || 0))),
+                supportingFactors: toList(item?.supportingFactors),
+                recommendedTests: toList(item?.recommendedTests)
+            }))
+            .filter((item) => item.condition)
+            .sort((a, b) => b.matchPercent - a.matchPercent)
+            .slice(0, 5);
+
+        if (differentials.length === 0) {
+            return res.status(502).json({ success: false, message: 'AI did not return any differential diagnoses. Please try again.' });
+        }
+
+        const allowedRisk = ['Low', 'Moderate', 'High', 'Critical'];
+        const riskLevel = allowedRisk.includes(parsed.riskLevel) ? parsed.riskLevel : 'Moderate';
+
+        res.status(200).json({
+            success: true,
+            data: {
+                primaryCondition: String(parsed.primaryCondition || differentials[0].condition).trim(),
+                riskLevel,
+                summary: String(parsed.summary || '').trim(),
+                differentials,
+                treatmentPlan: String(parsed.treatmentPlan || '').trim()
+            }
+        });
+    } catch (error) {
+        console.error('AI Diagnosis Error:', error.response?.data || error.message || error);
+        const statusCode = error.status || error.response?.status || 500;
+        const message = statusCode === 429
+            ? 'Too many requests. Please wait a moment and try again.'
+            : 'AI diagnosis failed. Please try again.';
+        res.status(statusCode).json({ success: false, message });
     }
 };

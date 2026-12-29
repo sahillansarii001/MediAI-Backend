@@ -2,6 +2,7 @@ import * as faceapi from '@vladmandic/face-api';
 import { Canvas, Image, ImageData, loadImage } from 'canvas';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { verboseLog } from '../utils/logger.js';
 
 faceapi.env.monkeyPatch({ Canvas, Image, ImageData } as any);
 
@@ -19,14 +20,14 @@ let modelsLoaded = false;
 export async function initFaceRecognition() {
     if (modelsLoaded) return;
     try {
-        console.log('Loading face recognition models...');
+        verboseLog('Loading face recognition models...');
         await Promise.all([
             faceapi.nets.ssdMobilenetv1.loadFromDisk(modelsPath),
             faceapi.nets.faceLandmark68Net.loadFromDisk(modelsPath),
             faceapi.nets.faceRecognitionNet.loadFromDisk(modelsPath),
         ]);
         modelsLoaded = true;
-        console.log('Face recognition models loaded successfully.');
+        verboseLog('Face recognition models loaded successfully.');
     } catch (error) {
         console.error('Error loading face-api models:', error);
     }

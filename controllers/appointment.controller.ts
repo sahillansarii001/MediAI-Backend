@@ -6,6 +6,7 @@ import Doctor from '../models/Doctor.js';
 import Report from '../models/Report.js';
 import HealthVitals from '../models/HealthVitals.js';
 import { acquireSlotLock, releaseSlotLock } from '../models/AppointmentLock.js';
+import { formatDoctorName } from '../utils/doctorName.js';
 
 // @desc    Create new appointment
 // @route   POST /api/appointments
@@ -366,7 +367,7 @@ export const updateAppointment = async (req, res, next) => {
                 recipient: appointment.patient._id,
                 recipientModel: 'User',
                 title: 'Appointment Rescheduled by Doctor',
-                message: `Dr. ${appointment.doctor.fullName} suggested a new timing: ${new Date(appointment.date).toLocaleDateString()} at ${appointment.time}.`,
+                message: `${formatDoctorName(appointment.doctor.fullName)} suggested a new timing: ${new Date(appointment.date).toLocaleDateString()} at ${appointment.time}.`,
                 type: 'appointment_update',
                 route: '/patient/appointments'
             });
@@ -376,7 +377,7 @@ export const updateAppointment = async (req, res, next) => {
                     await sendEmail({
                         email: appointment.patient.email,
                         subject: 'MediAI Appointment Rescheduled by Doctor',
-                        message: `Hello ${appointment.patient.fullName},\n\nDr. ${appointment.doctor.fullName} suggested a new timing for your appointment:\nDate: ${new Date(appointment.date).toLocaleDateString()}\nTime: ${appointment.time}\n\nPlease visit your dashboard to accept the reschedule or suggest another slot.\n\nMediAI Healthcare`
+                        message: `Hello ${appointment.patient.fullName},\n\n${formatDoctorName(appointment.doctor.fullName)} suggested a new timing for your appointment:\nDate: ${new Date(appointment.date).toLocaleDateString()}\nTime: ${appointment.time}\n\nPlease visit your dashboard to accept the reschedule or suggest another slot.\n\nMediAI Healthcare`
                     });
                 } catch (err) {
                     console.error("Failed to send reschedule email to patient:", err.message);
@@ -386,7 +387,7 @@ export const updateAppointment = async (req, res, next) => {
             if (io) {
                 io.to(`patient_${appointment.patient._id}`).emit('appointmentRescheduled', {
                     appointmentId: appointment._id,
-                    message: `Dr. ${appointment.doctor.fullName} has suggested a new time.`
+                    message: `${formatDoctorName(appointment.doctor.fullName)} has suggested a new time.`
                 });
             }
         } else if (appointment.status === 'pending_reschedule_by_patient') {
@@ -405,7 +406,7 @@ export const updateAppointment = async (req, res, next) => {
                     await sendEmail({
                         email: appointment.doctor.email,
                         subject: 'MediAI Appointment Rescheduled by Patient',
-                        message: `Dear Dr. ${appointment.doctor.fullName},\n\nYour patient ${appointment.patient.fullName} has suggested a new timing for their appointment:\nDate: ${new Date(appointment.date).toLocaleDateString()}\nTime: ${appointment.time}\n\nPlease visit your dashboard to accept the reschedule or suggest another slot.\n\nMediAI Healthcare`
+                        message: `Dear ${formatDoctorName(appointment.doctor.fullName)},\n\nYour patient ${appointment.patient.fullName} has suggested a new timing for their appointment:\nDate: ${new Date(appointment.date).toLocaleDateString()}\nTime: ${appointment.time}\n\nPlease visit your dashboard to accept the reschedule or suggest another slot.\n\nMediAI Healthcare`
                     });
                 } catch (err) {
                     console.error("Failed to send reschedule email to doctor:", err.message);
@@ -424,7 +425,7 @@ export const updateAppointment = async (req, res, next) => {
                 recipient: appointment.patient._id,
                 recipientModel: 'User',
                 title: 'Appointment Schedule Approved',
-                message: `Your appointment schedule with Dr. ${appointment.doctor.fullName} has been approved and is now scheduled!`,
+                message: `Your appointment schedule with ${formatDoctorName(appointment.doctor.fullName)} has been approved and is now scheduled!`,
                 type: 'appointment_update',
                 route: '/patient/appointments'
             });
@@ -434,7 +435,7 @@ export const updateAppointment = async (req, res, next) => {
                     await sendEmail({
                         email: appointment.patient.email,
                         subject: 'MediAI Appointment Schedule Approved',
-                        message: `Hello ${appointment.patient.fullName},\n\nYour appointment schedule with Dr. ${appointment.doctor.fullName} on ${new Date(appointment.date).toLocaleDateString()} at ${appointment.time} has been approved and is now scheduled!\n\nMediAI Healthcare`
+                        message: `Hello ${appointment.patient.fullName},\n\nYour appointment schedule with ${formatDoctorName(appointment.doctor.fullName)} on ${new Date(appointment.date).toLocaleDateString()} at ${appointment.time} has been approved and is now scheduled!\n\nMediAI Healthcare`
                     });
                 } catch (err) {
                     console.error("Failed to send approval email:", err.message);
@@ -444,12 +445,12 @@ export const updateAppointment = async (req, res, next) => {
             if (io) {
                 io.to(`patient_${appointment.patient._id}`).emit('appointmentApproved', {
                     appointmentId: appointment._id,
-                    message: `Dr. ${appointment.doctor.fullName} has approved the schedule.`
+                    message: `${formatDoctorName(appointment.doctor.fullName)} has approved the schedule.`
                 });
             }
         } else if (appointment.status === 'cancelled') {
             if (appointment.patient && appointment.patient.email) {
-                const message = `Hello ${appointment.patient.fullName},\n\nYour appointment with Dr. ${appointment.doctor?.fullName || 'Doctor'} has been cancelled.\n\nMediAI Healthcare`;
+                const message = `Hello ${appointment.patient.fullName},\n\nYour appointment with ${formatDoctorName(appointment.doctor?.fullName)} has been cancelled.\n\nMediAI Healthcare`;
                 try {
                     await sendEmail({
                         email: appointment.patient.email,
@@ -465,7 +466,7 @@ export const updateAppointment = async (req, res, next) => {
                 recipient: appointment.patient._id,
                 recipientModel: 'User',
                 title: 'Appointment Cancelled',
-                message: `Your appointment with Dr. ${appointment.doctor?.fullName || 'Doctor'} has been cancelled.`,
+                message: `Your appointment with ${formatDoctorName(appointment.doctor?.fullName)} has been cancelled.`,
                 type: 'appointment_cancel',
                 route: '/patient/appointments'
             });
@@ -479,7 +480,7 @@ export const updateAppointment = async (req, res, next) => {
                     appointmentId: appointment._id,
                     patientName: appointment.patient?.fullName || 'Patient',
                     doctorName: appointment.doctor?.fullName || 'Doctor',
-                    message: `Appointment cancelled: ${appointment.patient?.fullName || 'Patient'} with Dr. ${appointment.doctor?.fullName || 'Doctor'}`
+                    message: `Appointment cancelled: ${appointment.patient?.fullName || 'Patient'} with ${formatDoctorName(appointment.doctor?.fullName)}`
                 };
                 io.to('admin').emit('appointmentCancelledAdmin', adminPayload);
                 io.to('admin_room').emit('appointmentCancelledAdmin', adminPayload);

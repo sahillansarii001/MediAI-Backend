@@ -128,6 +128,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `models/MedicineReminder.ts`: Patient medication reminder schema.
 - `models/MedicineStock.ts`: Pharmacy inventory item schema.
 - `models/Notification.ts`: User/doctor notification schema with required route field.
+- `models/PlatformSettings.ts`: Persisted platform configuration schema (general, notifications, security, and AI flags).
 - `models/Report.ts`: Clinical report schema linked to patient, doctor, and chat.
 - `models/ScanAuditLog.ts`: Audit record for face-scan requests and match levels.
 - `models/SupportTicket.ts`: Support ticket schema with `createdBy`, status, and admin replies.
@@ -136,7 +137,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 
 ### `routes/`
 - `routes/admin.routes.ts`: `/api/admin/*` endpoints.
-- `routes/ai.routes.ts`: `/api/ai/*` endpoints (`symptom-check`, `upload-symptom-image`, `prescription-ocr`).
+- `routes/ai.routes.ts`: `/api/ai/*` endpoints (`symptom-check`, `doctor-diagnosis`, `upload-symptom-image`, `prescription-ocr`).
 - `routes/ambulance.routes.ts`: `/api/ambulances/*` endpoints.
 - `routes/appointment.routes.ts`: `/api/appointments/*` endpoints.
 - `routes/auth.routes.ts`: `/api/auth/*` endpoints.
@@ -151,6 +152,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `routes/patientActivity.routes.ts`: `/api/patient/activity/*` endpoints.
 - `routes/payment.routes.ts`: `/api/payment/*` endpoints.
 - `routes/report.routes.ts`: `/api/reports/*` endpoints.
+- `routes/settings.routes.ts`: `/api/settings` (`GET`/`PUT`) endpoints for `admin` and `super_admin`.
 - `routes/superAdmin.routes.ts`: `/api/super-admin/*` endpoints.
 - `routes/supportTicket.routes.ts`: `/api/support-tickets/*` endpoints.
 - `routes/upload.routes.ts`: Authenticated `POST /api/uploads` endpoint for patient record media.
@@ -173,16 +175,18 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `utils/aiClient.ts`: Selects Google Gemini or Groq client/model via OpenAI-compatible SDK.
 - `utils/auditLogger.ts`: Writes audit log entries without failing the calling request.
 - `utils/calculateDistance.ts`: Haversine distance in kilometers.
+- `utils/doctorName.ts`: Normalizes doctor names with a single `Dr.` prefix (`formatDoctorName`).
 - `utils/doctorStatus.ts`: Computes `available`, `busy`, or `break` from active chats and break schedules.
 - `utils/encryption.ts`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
 - `utils/generateToken.ts`: Signs 15m access JWTs and 30d refresh JWTs.
+- `utils/logger.ts`: Gated verbose logging helper (`isVerboseLogging`, `verboseLog`) driven by `LOG_VERBOSE=true`.
 - `utils/logSanitizer.ts`: Masks email addresses (`maskEmail`) and redacts sensitive fields (`redactSensitive`) from backend logs.
 - `utils/otp.ts`: Generates 6-digit OTP strings and 10-minute expiry timestamps.
 - `utils/sendEmail.ts`: Sends email and OTPs via Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `EMAIL_FROM_NAME`); masks addresses and skips full previews unless `LOG_EMAIL_PREVIEW=true` outside production.
 
 ## 6. Which features are used?
 
-JWT/OTP auth, RBAC, Gemini/Groq symptom triage, Tesseract + Vision AI prescription OCR, Cloudinary uploads, AES-256-CBC encrypted face-scan embeddings, Haversine nearest-doctor lookup, rate-limited guest SOS, Socket.IO rooms/typing/WebRTC signaling, scheduled video-call reminders, pharmacy stock/order/refund flow, audit logging, simulated checkout/webhooks.
+JWT/OTP auth, RBAC, Gemini/Groq symptom triage, Vision AI prescription OCR, Cloudinary uploads, AES-256-CBC encrypted face-scan embeddings, Haversine nearest-doctor lookup, rate-limited guest SOS, Socket.IO rooms/typing/WebRTC signaling, scheduled video-call reminders, pharmacy stock/order/refund flow, audit logging, simulated checkout/webhooks.
 
 ## 7. What is the use of that feature?
 

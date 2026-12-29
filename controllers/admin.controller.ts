@@ -9,6 +9,8 @@ import { generateOTP, getOtpExpiry } from '../utils/otp.js';
 import Transaction from '../models/Transaction.js';
 import AuditLog from '../models/AuditLog.js';
 import { createAuditLog } from '../utils/auditLogger.js';
+import { formatDoctorName } from '../utils/doctorName.js';
+import { verboseLog } from '../utils/logger.js';
 
 // --- Users Management ---
 export const getAllUsers = async (req, res) => {
@@ -289,7 +291,7 @@ export const verifyDoctor = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Doctor not found' });
         }
 
-        console.log('Doctor verification status updated to:', status);
+        verboseLog('Doctor verification status updated to:', status);
 
         // If approved, generate OTP and send to doctor
         if (status === 'approved') {
@@ -303,13 +305,13 @@ export const verifyDoctor = async (req, res) => {
         // Send email notification (non-blocking)
         try {
             if (status === 'approved') {
-                const approvalMessage = `Dear Dr. ${doctor.fullName},\n\nCongratulations! Your account has been approved.\n\nLogin at: ${process.env.FRONTEND_URL || 'http://localhost:3000'}/auth/login?role=doctor\n\nBest regards,\nMediAI Team`;
+                const approvalMessage = `Dear ${formatDoctorName(doctor.fullName)},\n\nCongratulations! Your account has been approved.\n\nLogin at: ${process.env.FRONTEND_URL || 'http://localhost:3000'}/auth/login?role=doctor\n\nBest regards,\nMediAI Team`;
                 
                 // HTML template for the email
                 const htmlTemplate = `
                 <div style="font-family: Arial, sans-serif; padding: 20px; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px;">
                   <h2 style="color: #0d9488; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">MediAI Healthcare</h2>
-                  <p>Dear Dr. ${doctor.fullName},</p>
+                  <p>Dear ${formatDoctorName(doctor.fullName)},</p>
                   <p>Congratulations! Your account verification has been approved.</p>
                   <p>Before you can log in, please verify your email address. Your verification code is:</p>
                   <div style="font-size: 32px; font-weight: bold; letter-spacing: 5px; color: #0d9488; margin: 20px 0; padding: 15px; background: #f0fdfa; border-radius: 8px; text-align: center; border: 1px dashed #5eead4;">
@@ -329,7 +331,7 @@ export const verifyDoctor = async (req, res) => {
                     html: htmlTemplate
                 });
             } else {
-                const rejectionMessage = `Dear Dr. ${doctor.fullName},\n\nYour account verification was rejected.\n\nReason: ${rejectionReason || 'Not specified'}\n\nBest regards,\nMediAI Team`;
+                const rejectionMessage = `Dear ${formatDoctorName(doctor.fullName)},\n\nYour account verification was rejected.\n\nReason: ${rejectionReason || 'Not specified'}\n\nBest regards,\nMediAI Team`;
                 await sendEmail({ email: doctor.email, subject: 'MediAI - Account Verification Update', message: rejectionMessage });
             }
         } catch (emailError) {

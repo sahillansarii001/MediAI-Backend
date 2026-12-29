@@ -1,11 +1,12 @@
 import mongoose from 'mongoose';
+import { verboseLog } from '../utils/logger.js';
 
 const connectDatabase = async () => {
     try {
-        const connection = await mongoose.connect(process.env.MONGO_URI);
-        console.log(`MongoDB Connected: ${connection.connection.host}`);
+        await mongoose.connect(process.env.MONGO_URI);
+        verboseLog('MongoDB Connected');
     } catch (error) {
-        console.error(`Error connecting to MongoDB: ${error.message}`);
+        console.error(`Error connecting to MongoDB: ${error?.name || 'ConnectionError'}`);
         process.exit(1);
     }
 };

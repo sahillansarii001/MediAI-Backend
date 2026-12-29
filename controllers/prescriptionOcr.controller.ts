@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import { getAIProviderConfig } from '../utils/aiClient.js';
+import { verboseLog } from '../utils/logger.js';
 
 export const prescriptionOcr = async (req, res) => {
     try {
@@ -73,7 +74,7 @@ export const prescriptionOcr = async (req, res) => {
             console.warn(`Vision AI on primary model (${activeAI.model}) failed:`, visionError.message || visionError);
             try {
                 const fallbackModel = activeAI.fallbackModel || 'gemini-3.8-flash';
-                console.log(`Retrying Vision AI with fallback model: ${fallbackModel}...`);
+                verboseLog(`Retrying Vision AI with fallback model: ${fallbackModel}...`);
                 const response = await activeAI.client.chat.completions.create(
                     {
                         model: fallbackModel,
@@ -88,7 +89,7 @@ export const prescriptionOcr = async (req, res) => {
             } catch (fallbackVisionError) {
                 const alternateModel = activeAI.provider === 'Google Gemini' ? 'qwen/qwen3.8-27b' : 'gemini-3.5-flash-lite';
                 const altAI = getAIProviderConfig(alternateModel);
-                console.log(`Retrying Vision AI with alternate provider: ${altAI.provider} (${altAI.model})...`);
+                verboseLog(`Retrying Vision AI with alternate provider: ${altAI.provider} (${altAI.model})...`);
                 const response = await altAI.client.chat.completions.create(
                     {
                         model: altAI.model,
