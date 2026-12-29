@@ -1,6 +1,6 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -20,14 +20,14 @@ process.env.JWT_SECRET = 'test_jwt_secret';
 process.env.ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
 process.env.MONGO_URI = TEST_DB;
 
-let serverProc;
+let serverProc: ChildProcess | undefined;
 let serverLogs = '';
 let serverError = '';
 
-let User, Doctor, Appointment, Chat, Report, Notification, EmergencyCase, Ambulance,
-    MedicineStock, MedicineOrder, MedicineReminder, HealthVitals, SupportTicket, Transaction,
-    AuditLog, ScanAuditLog;
-let encryptData;
+let User: any, Doctor: any, Appointment: any, Chat: any, Report: any, Notification: any, EmergencyCase: any, Ambulance: any,
+    MedicineStock: any, MedicineOrder: any, MedicineReminder: any, HealthVitals: any, SupportTicket: any, Transaction: any,
+    AuditLog: any, ScanAuditLog: any;
+let encryptData: (value: string) => string;
 
 const PASSWORD = 'Passw0rd!';
 const VEC = Array(128).fill(0); VEC[0] = 1;
@@ -35,19 +35,19 @@ const MEDVEC = Array(128).fill(0); MEDVEC[0] = 0.83; MEDVEC[1] = Math.sqrt(1 - 0
 const FARVEC = Array(128).fill(0); FARVEC[0] = 0.5; FARVEC[1] = Math.sqrt(1 - 0.25);
 
 // Shared state across flows
-const s = {};
-const T = {};
+const s: Record<string, any> = {};
+const T: Record<string, any> = {};
 
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const nextWeekday = (dayIndex, minDaysAhead = 1) => {
+const nextWeekday = (dayIndex: number, minDaysAhead = 1): Date => {
     const d = new Date();
     d.setUTCHours(12, 0, 0, 0);
     d.setUTCDate(d.getUTCDate() + minDaysAhead);
     while (d.getUTCDay() !== dayIndex) d.setUTCDate(d.getUTCDate() + 1);
     return d;
 };
-const toNoonIso = (d) => `${d.toISOString().slice(0, 10)}T12:00:00.000Z`;
+const toNoonIso = (d: Date) => `${d.toISOString().slice(0, 10)}T12:00:00.000Z`;
 const APPT_MONDAY_ISO = toNoonIso(nextWeekday(1));
 const APPT_TUESDAY_DATE = nextWeekday(1);
 APPT_TUESDAY_DATE.setUTCDate(APPT_TUESDAY_DATE.getUTCDate() + 1);
@@ -57,7 +57,7 @@ APPT_WEDNESDAY_DATE.setUTCDate(APPT_WEDNESDAY_DATE.getUTCDate() + 2);
 const APPT_WEDNESDAY_ISO = toNoonIso(APPT_WEDNESDAY_DATE);
 const APPT_SUNDAY_ISO = toNoonIso(nextWeekday(0));
 
-async function waitFor(fn, timeout = 3000) {
+async function waitFor<TResult = any>(fn: () => Promise<TResult> | TResult, timeout = 3000): Promise<TResult | null> {
     const start = Date.now();
     while (Date.now() - start < timeout) {
         const v = await fn();
@@ -67,11 +67,25 @@ async function waitFor(fn, timeout = 3000) {
     return null;
 }
 
-async function api(method, p, { token, body, form, cookie } = {}) {
-    const headers = {};
+type ApiOptions = {
+    token?: string;
+    body?: any;
+    form?: FormData;
+    cookie?: string | null;
+};
+
+type ApiResponse = {
+    status: number;
+    data: any;
+    setCookie: string | null;
+    rawSetCookies: string[];
+};
+
+async function api(method: string, p: string, { token, body, form, cookie }: ApiOptions = {}): Promise<ApiResponse> {
+    const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     if (cookie) headers.Cookie = cookie;
-    let payload;
+    let payload: FormData | string | undefined;
     if (form) {
         payload = form;
     } else if (body !== undefined) {
@@ -80,13 +94,13 @@ async function api(method, p, { token, body, form, cookie } = {}) {
     }
     const res = await fetch(API + p, { method, headers, body: payload });
     const text = await res.text();
-    let data;
+    let data: any;
     try { data = JSON.parse(text); } catch { data = text; }
-    const rawCookies = typeof res.headers.getSetCookie === 'function'
+    const rawCookies: string[] = typeof res.headers.getSetCookie === 'function'
         ? res.headers.getSetCookie()
-        : [res.headers.get('set-cookie')].filter(Boolean);
-    let setCookie = null;
-    for (const c of rawCookies || []) {
+        : [res.headers.get('set-cookie')].filter((c): c is string => Boolean(c));
+    let setCookie: string | null = null;
+    for (const c of rawCookies) {
         if (c.startsWith('mediai_refresh=')) {
             setCookie = c.split(';')[0];
             break;
@@ -95,7 +109,7 @@ async function api(method, p, { token, body, form, cookie } = {}) {
     return { status: res.status, data, setCookie, rawSetCookies: rawCookies };
 }
 
-async function login(email, password = PASSWORD, role) {
+async function login(email: string, password = PASSWORD, role?: string): Promise<ApiResponse> {
     let r = await api('POST', '/auth/login', { body: { email, password, role } });
     if (r.status === 401 && r.data?.requireOtp) {
         let user = await User.findOne({ email });
@@ -183,8 +197,8 @@ before(async () => {
         RAZORPAY_KEY_SECRET: ''
     };
     serverProc = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], { cwd: backendDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    serverProc.stdout.on('data', (d) => { serverLogs += d.toString(); if (serverLogs.length > 400000) serverLogs = serverLogs.slice(-200000); });
-    serverProc.stderr.on('data', (d) => { serverError += d.toString(); if (serverError.length > 400000) serverError = serverError.slice(-200000); });
+    serverProc.stdout?.on('data', (d) => { serverLogs += d.toString(); if (serverLogs.length > 400000) serverLogs = serverLogs.slice(-200000); });
+    serverProc.stderr?.on('data', (d) => { serverError += d.toString(); if (serverError.length > 400000) serverError = serverError.slice(-200000); });
 
     let up = false;
     for (let i = 0; i < 120; i++) {
@@ -567,17 +581,17 @@ describe('3. Doctor directory', () => {
     test('public directory lists only approved active doctors', async () => {
         const r = await api('GET', '/doctors');
         assert.equal(r.status, 200);
-        const ids = r.data.data.map(d => d._id);
+        const ids = r.data.data.map((d: any) => d._id);
         assert.ok(ids.includes(String(s.doctor1._id)));
         assert.ok(ids.includes(String(s.doctor2._id)));
         assert.ok(!ids.includes(String(s.pendingDoctor._id)));
-        assert.ok(r.data.data.every(d => d.verificationStatus === 'approved' && d.accountStatus === 'active'));
+        assert.ok(r.data.data.every((d: any) => d.verificationStatus === 'approved' && d.accountStatus === 'active'));
     });
 
     test('specialization filter normalizes Cardiologist -> Cardiology', async () => {
         const r = await api('GET', '/doctors?specialization=Cardiologist');
         assert.equal(r.status, 200);
-        const ids = r.data.data.map(d => d._id);
+        const ids = r.data.data.map((d: any) => d._id);
         assert.ok(ids.includes(String(s.doctor1._id)));
         assert.ok(!ids.includes(String(s.doctor2._id)));
     });
@@ -598,7 +612,7 @@ describe('3. Doctor directory', () => {
         assert.equal(r.status, 200);
         assert.equal(typeof r.data.data.totalEarnings, 'number');
         assert.equal(r.data.data.weeklyConsultations.length, 7);
-        assert.ok(r.data.data.weeklyConsultations.every(d => typeof d.count === 'number'));
+        assert.ok(r.data.data.weeklyConsultations.every((d: any) => typeof d.count === 'number'));
 
         r = await api('GET', '/doctors/dashboard/stats', { token: T.patient });
         assert.equal(r.status, 403);
@@ -697,12 +711,12 @@ describe('4. Appointments flow', () => {
     test('patient and doctor appointment lists', async () => {
         let r = await api('GET', '/appointments/patient', { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(a => a._id === s.appt1));
-        assert.ok(r.data.data.find(a => a._id === s.appt1).doctor.fullName === 'Dr Cardio');
+        assert.ok(r.data.data.some((a: any) => a._id === s.appt1));
+        assert.ok(r.data.data.find((a: any) => a._id === s.appt1).doctor.fullName === 'Dr Cardio');
 
         r = await api('GET', '/appointments/doctor', { token: T.doctor1 });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(a => a._id === s.appt1));
+        assert.ok(r.data.data.some((a: any) => a._id === s.appt1));
 
         // Role guards
         r = await api('GET', '/appointments/patient', { token: T.doctor1 });
@@ -774,7 +788,7 @@ describe('4. Appointments flow', () => {
         assert.ok(notif);
 
         r = await api('GET', '/appointments/doctor', { token: T.doctor1 });
-        assert.ok(!r.data.data.some(a => a._id === appt2));
+        assert.ok(!r.data.data.some((a: any) => a._id === appt2));
 
         r = await api('POST', '/appointments', {
             token: T.patient,
@@ -790,7 +804,7 @@ describe('4. Appointments flow', () => {
     test('doctor patients list and patient detail with access control', async () => {
         let r = await api('GET', '/appointments/doctor/patients', { token: T.doctor1 });
         assert.equal(r.status, 200);
-        const entry = r.data.data.find(p => p._id === String(s.patient._id));
+        const entry = r.data.data.find((p: any) => p._id === String(s.patient._id));
         assert.ok(entry);
         assert.ok(entry.appointmentCount >= 1);
 
@@ -884,7 +898,7 @@ describe('6. Chat / consultation flow', () => {
 
         r = await api('GET', '/chats/doctor/pending', { token: T.doctor1 });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(c => c._id === s.chat1));
+        assert.ok(r.data.data.some((c: any) => c._id === s.chat1));
 
         r = await api('PUT', `/chats/${s.chat1}/respond`, { token: T.doctor2, body: { status: 'active' } });
         assert.equal(r.status, 401);
@@ -895,7 +909,7 @@ describe('6. Chat / consultation flow', () => {
 
         // Doctor now shows busy in public directory
         const docs = await api('GET', '/doctors');
-        const d1 = docs.data.data.find(d => d._id === String(s.doctor1._id));
+        const d1 = docs.data.data.find((d: any) => d._id === String(s.doctor1._id));
         assert.equal(d1.onlineStatus, 'busy');
     });
 
@@ -999,15 +1013,15 @@ describe('6. Chat / consultation flow', () => {
     test('chat listing endpoints and delete authorization', async () => {
         let r = await api('GET', '/chats/patient/all', { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(c => c._id === s.chat1));
+        assert.ok(r.data.data.some((c: any) => c._id === s.chat1));
 
         r = await api('GET', '/chats/doctor/all', { token: T.doctor1 });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(c => c._id === s.chat1));
+        assert.ok(r.data.data.some((c: any) => c._id === s.chat1));
 
         r = await api('GET', `/chats/patient/history/${s.doctor2._id}`, { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(c => c._id === s.chat2));
+        assert.ok(r.data.data.some((c: any) => c._id === s.chat2));
 
         r = await api('DELETE', `/chats/${s.chatD}`, { token: T.patient3 });
         assert.equal(r.status, 401);
@@ -1023,11 +1037,11 @@ describe('7. Reports flow', () => {
     test('doctor sees own reports; patient does not see draft reports', async () => {
         let r = await api('GET', '/reports/doctor', { token: T.doctor2 });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(x => x._id === s.chat2Report));
+        assert.ok(r.data.data.some((x: any) => x._id === s.chat2Report));
 
         r = await api('GET', '/reports/patient', { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(!r.data.data.some(x => x._id === s.chat2Report));
+        assert.ok(!r.data.data.some((x: any) => x._id === s.chat2Report));
     });
 
     test('draft report permissions: patient 403, doctor 201', async () => {
@@ -1054,7 +1068,7 @@ describe('7. Reports flow', () => {
         assert.ok(notif);
 
         r = await api('GET', '/reports/patient', { token: T.patient });
-        assert.ok(r.data.data.some(x => x._id === s.chat2Report));
+        assert.ok(r.data.data.some((x: any) => x._id === s.chat2Report));
 
         r = await api('GET', `/reports/chat/${s.chat2}`, { token: T.patient });
         assert.equal(r.status, 200);
@@ -1112,8 +1126,8 @@ describe('8. Vitals and weekly activity', () => {
         let r = await api('GET', '/patient/activity/weekly', { token: T.patient });
         assert.equal(r.status, 200);
         assert.equal(r.data.data.length, 7);
-        assert.ok(r.data.data.every(d => typeof d.day === 'string' && typeof d.activity === 'number'));
-        assert.ok(r.data.data.reduce((a, b) => a + b.activity, 0) >= 1);
+        assert.ok(r.data.data.every((d: any) => typeof d.day === 'string' && typeof d.activity === 'number'));
+        assert.ok(r.data.data.reduce((a: number, b: any) => a + b.activity, 0) >= 1);
 
         r = await api('GET', '/patient/activity/weekly', { token: T.doctor1 });
         assert.equal(r.status, 403);
@@ -1137,7 +1151,7 @@ describe('9. Medicine reminders', () => {
 
         r = await api('GET', '/medicines/patient', { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(x => x._id === s.reminder));
+        assert.ok(r.data.data.some((x: any) => x._id === s.reminder));
 
         r = await api('PUT', `/medicines/${s.reminder}`, { token: T.patient, body: { instructions: 'Before food' } });
         assert.equal(r.status, 200);
@@ -1240,11 +1254,11 @@ describe('10. Pharmacy stock and orders', () => {
 
         r = await api('GET', '/medicine-orders/patient', { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(o => o._id === s.order1));
+        assert.ok(r.data.data.some((o: any) => o._id === s.order1));
 
         r = await api('GET', '/medicine-orders', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(o => o._id === s.order1 && o.patient && o.patient.email === 'patient@test.local'));
+        assert.ok(r.data.data.some((o: any) => o._id === s.order1 && o.patient && o.patient.email === 'patient@test.local'));
     });
 
     test('admin updates order status, invalid status 400; deleting pending order refunds stock', async () => {
@@ -1314,7 +1328,7 @@ describe('11. Notifications', () => {
         r = await api('DELETE', `/notifications/${target._id}`, { token: T.patient });
         assert.equal(r.status, 200);
         r = await api('GET', '/notifications', { token: T.patient });
-        assert.ok(!r.data.data.some(n => n._id === String(target._id)));
+        assert.ok(!r.data.data.some((n: any) => n._id === String(target._id)));
 
         r = await api('GET', '/notifications');
         assert.equal(r.status, 401);
@@ -1392,7 +1406,7 @@ describe('12. Emergency SOS and face scan', () => {
 
         r = await api('GET', '/emergency/patient', { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(e => e._id === s.patientEmergency));
+        assert.ok(r.data.data.some((e: any) => e._id === s.patientEmergency));
 
         r = await api('PUT', `/emergency/${s.patientEmergency}/status`, { token: T.patient, body: { status: 'assigned' } });
         assert.equal(r.status, 200);
@@ -1402,7 +1416,7 @@ describe('12. Emergency SOS and face scan', () => {
         assert.equal(r.status, 201);
         assert.equal(r.data.data.latitude, null);
         assert.equal(r.data.data.longitude, null);
-        assert.ok(r.data.data.nearestDoctors.every(entry => entry.distance === null));
+        assert.ok(r.data.data.nearestDoctors.every((entry: any) => entry.distance === null));
 
         r = await api('POST', '/emergency', { body: { symptoms: 'x', latitude: 1, longitude: 1 } });
         assert.equal(r.status, 401);
@@ -1482,10 +1496,10 @@ describe('13. Support tickets', () => {
 
         r = await api('GET', '/support-tickets/my', { token: T.patient });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(t => t._id === s.ticket1));
+        assert.ok(r.data.data.some((t: any) => t._id === s.ticket1));
 
         r = await api('GET', '/support-tickets/my', { token: T.doctor1 });
-        assert.ok(r.data.data.some(t => t._id === s.doctorTicket));
+        assert.ok(r.data.data.some((t: any) => t._id === s.doctorTicket));
 
         const notif = await waitFor(() => Notification.findOne({ recipient: s.admin._id, title: 'New Support Ticket' }));
         assert.ok(notif);
@@ -1494,7 +1508,7 @@ describe('13. Support tickets', () => {
     test('admin lists/filters/updates ticket -> status, reply, notification, audit; user delete rules; admin delete', async () => {
         let r = await api('GET', '/admin/support-tickets?role=patient&status=pending', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(t => t._id === s.ticket1));
+        assert.ok(r.data.data.some((t: any) => t._id === s.ticket1));
 
         r = await api('PATCH', `/admin/support-tickets/${s.ticket1}`, { token: T.admin, body: { status: 'in-progress', adminReply: 'Working on it' } });
         assert.equal(r.status, 200);
@@ -1548,7 +1562,7 @@ describe('14. Hospital admin management', () => {
     test('user management: list verified patients, add, duplicate, edit, toggle, delete', async () => {
         let r = await api('GET', '/admin/users', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.every(u => u.role === 'patient' && u.isVerified === true));
+        assert.ok(r.data.data.every((u: any) => u.role === 'patient' && u.isVerified === true));
 
         r = await api('POST', '/admin/users', {
             token: T.admin, body: { fullName: 'Admin Made', email: 'adminmade@test.local', age: 40, sex: 'male' }
@@ -1637,8 +1651,8 @@ describe('14. Hospital admin management', () => {
     test('doctor management: add validation/duplicate/valid, pending list, edit, delete', async () => {
         let r = await api('GET', '/admin/doctors', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(d => d._id === String(s.doctor1._id)));
-        assert.ok(r.data.data.every(d => d.password === undefined));
+        assert.ok(r.data.data.some((d: any) => d._id === String(s.doctor1._id)));
+        assert.ok(r.data.data.every((d: any) => d.password === undefined));
 
         r = await api('POST', '/admin/doctors', { token: T.admin, body: { fullName: 'Missing' } });
         assert.equal(r.status, 400);
@@ -1663,7 +1677,7 @@ describe('14. Hospital admin management', () => {
 
         r = await api('GET', '/admin/doctors/pending', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(d => d._id === s.addedDoctor));
+        assert.ok(r.data.data.some((d: any) => d._id === s.addedDoctor));
 
         r = await api('PUT', `/admin/doctors/${s.addedDoctor}`, { token: T.admin, body: { phone: '9990001111' } });
         assert.equal(r.status, 200);
@@ -1673,13 +1687,13 @@ describe('14. Hospital admin management', () => {
         assert.equal(r.status, 200);
 
         r = await api('GET', '/admin/doctors/pending', { token: T.admin });
-        assert.ok(!r.data.data.some(d => d._id === s.addedDoctor));
+        assert.ok(!r.data.data.some((d: any) => d._id === s.addedDoctor));
     });
 
     test('appointments, reports, emergencies (patient-source only), update/archive, transactions, audit logs', async () => {
         let r = await api('GET', '/admin/appointments', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(a => a._id === s.appt1));
+        assert.ok(r.data.data.some((a: any) => a._id === s.appt1));
 
         r = await api('GET', '/admin/reports', { token: T.admin });
         assert.equal(r.status, 200);
@@ -1687,8 +1701,8 @@ describe('14. Hospital admin management', () => {
 
         r = await api('GET', '/admin/emergencies', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.every(e => e.source !== 'guest'));
-        assert.ok(r.data.data.some(e => e._id === s.patientEmergency));
+        assert.ok(r.data.data.every((e: any) => e.source !== 'guest'));
+        assert.ok(r.data.data.some((e: any) => e._id === s.patientEmergency));
 
         r = await api('PATCH', `/admin/emergencies/${s.patientEmergency}/status`, { token: T.admin, body: { status: 'dispatched' } });
         assert.equal(r.status, 200);
@@ -1707,7 +1721,7 @@ describe('14. Hospital admin management', () => {
         s.tx = r.data.data._id;
         r = await api('GET', '/admin/transactions', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(t => t._id === s.tx));
+        assert.ok(r.data.data.some((t: any) => t._id === s.tx));
         r = await api('PATCH', `/admin/transactions/${s.tx}/status`, { token: T.admin, body: { status: 'refunded' } });
         assert.equal(r.status, 200);
         assert.equal(r.data.data.status, 'refunded');
@@ -1740,7 +1754,7 @@ describe('15. Super admin platform controls', () => {
 
         r = await api('GET', '/super-admin/users', { token: T.superAdmin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.every(u => u.role === 'patient'));
+        assert.ok(r.data.data.every((u: any) => u.role === 'patient'));
 
         r = await api('GET', '/super-admin/doctors', { token: T.superAdmin });
         assert.equal(r.status, 200);
@@ -1784,7 +1798,7 @@ describe('15. Super admin platform controls', () => {
 
         r = await api('GET', '/super-admin/admins', { token: T.superAdmin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(a => a._id === s.regionAdmin));
+        assert.ok(r.data.data.some((a: any) => a._id === s.regionAdmin));
 
         r = await api('GET', `/super-admin/admins/${s.regionAdmin}/stats`, { token: T.superAdmin });
         assert.equal(r.status, 200);
@@ -1813,8 +1827,8 @@ describe('15. Super admin platform controls', () => {
     test('emergency control: list both sources, get, assign, status transitions, delete', async () => {
         let r = await api('GET', '/super-admin/emergencies', { token: T.superAdmin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(e => e._id === s.guestEmergency));
-        assert.ok(r.data.data.some(e => e._id === s.patientEmergency));
+        assert.ok(r.data.data.some((e: any) => e._id === s.guestEmergency));
+        assert.ok(r.data.data.some((e: any) => e._id === s.patientEmergency));
 
         r = await api('GET', `/super-admin/emergencies/${s.patientEmergency}`, { token: T.superAdmin });
         assert.equal(r.status, 200);
@@ -1877,7 +1891,7 @@ describe('16. Ambulance management', () => {
 
         r = await api('GET', '/ambulances', { token: T.admin });
         assert.equal(r.status, 200);
-        assert.ok(r.data.data.some(a => a._id === s.ambulance));
+        assert.ok(r.data.data.some((a: any) => a._id === s.ambulance));
 
         r = await api('GET', '/ambulances', { token: T.superAdmin });
         assert.equal(r.status, 200);
@@ -1932,14 +1946,14 @@ describe('17. AI, OCR and upload validation', () => {
 // ---------------------------------------------------------------------------
 describe('18. Socket.IO real-time flow', () => {
     test('admin room receives emergency_alert, chat signaling and message broadcast', async () => {
-        const connect = (token) => new Promise((resolve, reject) => {
+        const connect = (token: string): Promise<any> => new Promise((resolve, reject) => {
             const sock = ioClient(BASE, { transports: ['websocket'], reconnection: false, auth: { token } });
             sock.once('connect', () => resolve(sock));
             sock.once('connect_error', reject);
         });
-        const waitEvent = (sock, ev, timeout = 3000) => new Promise((resolve, reject) => {
+        const waitEvent = (sock: any, ev: string, timeout = 3000): Promise<any> => new Promise((resolve, reject) => {
             const t = setTimeout(() => reject(new Error(`timeout waiting for ${ev}`)), timeout);
-            sock.once(ev, (data) => { clearTimeout(t); resolve(data); });
+            sock.once(ev, (data: any) => { clearTimeout(t); resolve(data); });
         });
 
         const adminSock = await connect(T.admin);
@@ -2150,17 +2164,17 @@ describe('19. Defect fixes: uploads, routes, validation and ownership checks', (
 
 // ---------------------------------------------------------------------------
 describe('20. Second-pass findings: socket auth, login lockout, realtime events, report ownership', () => {
-    const connect = (token) => new Promise((resolve, reject) => {
+    const connect = (token: string): Promise<any> => new Promise((resolve, reject) => {
         const sock = ioClient(BASE, { transports: ['websocket'], reconnection: false, auth: { token } });
         sock.once('connect', () => resolve(sock));
         sock.once('connect_error', reject);
     });
-    const collect = (sock, ev) => {
-        const seen = [];
-        sock.on(ev, (data) => seen.push(data));
+    const collect = (sock: any, ev: string): any[] => {
+        const seen: any[] = [];
+        sock.on(ev, (data: any) => seen.push(data));
         return seen;
     };
-    const waitUntil = async (fn, timeout = 3000) => {
+    const waitUntil = async (fn: () => boolean, timeout = 3000): Promise<boolean> => {
         const start = Date.now();
         while (!fn() && Date.now() - start < timeout) await sleep(50);
         return fn();
