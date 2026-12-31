@@ -785,3 +785,58 @@ export const updateHospitalPricing = async (req, res) => {
         res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
+
+// --- Per-Doctor Consultation Pricing (set by Hospital Admin) ---
+export const updateDoctorPricingByAdmin = async (req, res) => {
+    try {
+        const chat = Number(req.body.chat);
+        const voice = Number(req.body.voice);
+        const video = Number(req.body.video);
+
+        if (
+            !Number.isFinite(chat) || chat < 0 ||
+            !Number.isFinite(voice) || voice < 0 ||
+            !Number.isFinite(video) || video < 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Chat, voice, and video prices must be valid non-negative numbers.',
+            });
+        }
+
+        const doctor = await Doctor.findByIdAndUpdate(
+            req.params.id,
+            {
+                $set: {
+                    consultationPricing: {
+                        chat: Math.round(chat),
+                        voice: Math.round(voice),
+                        video: Math.round(video),
+                    },
+                },
+            },
+            { new: true }
+        ).select('-password');
+
+        if (!doctor) {
+            return res.status(404).json({ success: false, message: 'Doctor not found' });
+        }
+
+        await createAuditLog({
+            action: 'DOCTOR_PRICING_UPDATED',
+            req,
+            target: 'Doctor',
+            targetId: doctor._id,
+            details: { doctorName: doctor.fullName, consultationPricing: doctor.consultationPricing },
+        });
+
+        res.status(200).json({
+            success: true,
+            message: `Consultation pricing updated for ${doctor.fullName}`,
+            data: doctor,
+        });
+    } catch (error) {
+        console.error('updateDoctorPricingByAdmin error:', error.message);
+        res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+};

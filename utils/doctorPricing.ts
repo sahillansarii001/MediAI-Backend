@@ -35,17 +35,22 @@ export const resolveDoctorPricing = async (doctor: any): Promise<ResolvedDoctorP
     const practiceType: 'hospital' | 'clinic' =
         doctor?.practiceType === 'hospital' ? 'hospital' : 'clinic';
 
-    if (practiceType === 'hospital' && doctor?.hospitalId) {
-        const hospital = await User.findById(doctor.hospitalId).select(
-            'hospitalName fullName consultationPricing'
-        );
+    if (practiceType === 'hospital') {
+        const hospital = doctor?.hospitalId
+            ? await User.findById(doctor.hospitalId).select('hospitalName fullName consultationPricing')
+            : null;
+        const dPricing = doctor?.consultationPricing;
         const hPricing = hospital?.consultationPricing;
-        const configured = hasConfiguredFees(hPricing);
+        const perDoctorConfigured = hasConfiguredFees(dPricing);
+        const hospitalConfigured = hasConfiguredFees(hPricing);
+        const configured = perDoctorConfigured || hospitalConfigured;
+        const sourcePricing = perDoctorConfigured ? dPricing : hPricing;
+
         const resolvedPricing: ConsultationPricingValues | null = configured
             ? {
-                  chat: isValidFee(hPricing?.chat) ? hPricing.chat : CONSULTATION_PRICING.chat,
-                  voice: isValidFee(hPricing?.voice) ? hPricing.voice : CONSULTATION_PRICING.voice,
-                  video: isValidFee(hPricing?.video) ? hPricing.video : CONSULTATION_PRICING.video,
+                  chat: isValidFee(sourcePricing?.chat) ? sourcePricing.chat : CONSULTATION_PRICING.chat,
+                  voice: isValidFee(sourcePricing?.voice) ? sourcePricing.voice : CONSULTATION_PRICING.voice,
+                  video: isValidFee(sourcePricing?.video) ? sourcePricing.video : CONSULTATION_PRICING.video,
               }
             : null;
 
@@ -55,8 +60,8 @@ export const resolveDoctorPricing = async (doctor: any): Promise<ResolvedDoctorP
             pricingConfigured: configured,
             pricing: resolvedPricing,
             effectivePricing: resolvedPricing || { ...CONSULTATION_PRICING },
-            hospitalId: String(doctor.hospitalId),
-            hospitalName: hospital?.hospitalName || hospital?.fullName || doctor.hospitalName || '',
+            hospitalId: doctor?.hospitalId ? String(doctor.hospitalId) : null,
+            hospitalName: hospital?.hospitalName || hospital?.fullName || doctor?.hospitalName || '',
         };
     }
 

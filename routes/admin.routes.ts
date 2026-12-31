@@ -4,7 +4,7 @@ import {
     getAllDoctors, addDoctor, getPendingDoctors, verifyDoctor, editDoctor, deleteDoctor,
     getAllAppointments, getAllReports, getAllEmergencies, getUserEmergencies, updateEmergencyStatus, archiveEmergency, getDashboardStats,
     getAllTransactions, addTransaction, updateTransactionStatus, deleteTransaction, getAllAuditLogs,
-    getHospitalPricing, updateHospitalPricing
+    getHospitalPricing, updateHospitalPricing, updateDoctorPricingByAdmin
 } from '../controllers/admin.controller.js';
 import { 
     getAllTickets, updateTicketStatus, deleteTicketAdmin 
@@ -37,6 +37,7 @@ router.route('/doctors')
 router.route('/doctors/pending')
     .get(getPendingDoctors);
 router.put('/doctors/:id/verify', verifyDoctor);
+router.put('/doctors/:id/pricing', updateDoctorPricingByAdmin);
 router.route('/doctors/:id')
     .put(editDoctor)
     .delete(deleteDoctor);
