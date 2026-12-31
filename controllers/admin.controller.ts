@@ -195,7 +195,17 @@ export const toggleUserStatus = async (req, res) => {
 // --- Doctors Management ---
 export const getAllDoctors = async (req, res) => {
     try {
-        const doctors = await Doctor.find()
+        const query: Record<string, any> = {};
+        if (req.user?.role === 'admin') {
+            query.practiceType = { $ne: 'clinic' };
+            query.$or = [
+                { hospitalId: req.user._id },
+                { hospitalId: null },
+                { hospitalId: { $exists: false } },
+            ];
+        }
+
+        const doctors = await Doctor.find(query)
             .select('-password')
             .sort({ createdAt: -1 });
         res.status(200).json({ success: true, data: doctors });
@@ -241,6 +251,8 @@ export const addDoctor = async (req, res) => {
             specialization,
             licenseNumber,
             yearsOfExperience: Number(yearsOfExperience) || 1,
+            practiceType: 'hospital',
+            hospitalId: req.user?.role === 'admin' ? req.user._id : null,
             clinicAddress: clinicAddress || 'Hospital Clinic',
             hospitalName: hospitalVal,
             phone: phone || '',
@@ -801,6 +813,17 @@ export const updateDoctorPricingByAdmin = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'Chat, voice, and video prices must be valid non-negative numbers.',
+            });
+        }
+
+        const existingDoctor = await Doctor.findById(req.params.id);
+        if (!existingDoctor) {
+            return res.status(404).json({ success: false, message: 'Doctor not found' });
+        }
+        if (existingDoctor.practiceType === 'clinic') {
+            return res.status(403).json({
+                success: false,
+                message: 'Clinic doctors manage their own consultation pricing.',
             });
         }
 
