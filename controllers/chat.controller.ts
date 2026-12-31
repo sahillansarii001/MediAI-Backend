@@ -170,7 +170,7 @@ export const getChat = async (req, res, next) => {
     try {
         const chat = await Chat.findById(req.params.id)
             .populate('patient', 'fullName')
-            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak');
+            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak yearsOfExperience hospitalName clinicName practiceType');
 
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });
 
@@ -637,7 +637,7 @@ export const getDoctorChats = async (req, res, next) => {
 export const getPatientChats = async (req, res, next) => {
     try {
         const chats = await Chat.find({ patient: req.user._id })
-            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak')
+            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak yearsOfExperience hospitalName clinicName practiceType')
             .sort({ updatedAt: -1 });
 
         const chatsWithDoctorStatus = await Promise.all(chats.map(async (c) => {
