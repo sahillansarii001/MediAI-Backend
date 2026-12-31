@@ -9,8 +9,24 @@ const doctorSchema = new mongoose.Schema({
     specialization: { type: String, required: true },
     licenseNumber: { type: String, required: true },
     yearsOfExperience: { type: Number, required: true },
-    hospitalName: { type: String, required: true },
-    clinicAddress: { type: String, required: true },
+    practiceType: {
+        type: String,
+        enum: ['hospital', 'clinic'],
+        default: 'clinic'
+    },
+    hospitalId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null
+    },
+    hospitalName: { type: String, default: '' },
+    clinicName: { type: String, default: '' },
+    clinicAddress: { type: String, default: '' },
+    consultationPricing: {
+        chat: { type: Number, min: 0 },
+        voice: { type: Number, min: 0 },
+        video: { type: Number, min: 0 }
+    },
     phone: { type: String },
     weeklyAvailability: {
         type: [

@@ -1,5 +1,5 @@
 import express from 'express';
-import { registerPatient, registerDoctor, registerHospital, login, logout, getMe, forgotPassword, verifyResetOtp, resetPassword, resetPasswordWithOtp, changePassword, reverifyDoctor, updateProfile, updateAvatar, verifyOtp, resendOtp, updateEmergencyProfile, refreshAccessToken } from '../controllers/auth.controller.js';
+import { registerPatient, registerDoctor, registerHospital, getApprovedHospitals, login, logout, getMe, forgotPassword, verifyResetOtp, resetPassword, resetPasswordWithOtp, changePassword, reverifyDoctor, updateProfile, updateAvatar, verifyOtp, resendOtp, updateEmergencyProfile, refreshAccessToken } from '../controllers/auth.controller.js';
 import upload, { validateUploadedFiles } from '../middleware/upload.middleware.js';
 import { protect } from '../middleware/auth.middleware.js';
 import { createRateLimiter } from '../middleware/rateLimiter.middleware.js';
@@ -12,6 +12,7 @@ const forgotLimiter = createRateLimiter({ prefix: 'forgot', max: 10, windowMs: 1
 
 const router = express.Router();
 
+router.get('/hospitals', getApprovedHospitals);
 router.post('/register', upload.single('profilePhoto'), validateUploadedFiles, registerPatient);
 router.post('/verify-otp', otpLimiter, verifyOtp);
 router.post('/resend-otp', otpLimiter, resendOtp);

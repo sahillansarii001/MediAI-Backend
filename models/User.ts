@@ -75,6 +75,11 @@ const userSchema = new mongoose.Schema({
     hospitalAddressProof: { type: String },
     nabhCertificate: { type: String },
     gstCertificate: { type: String },
+    consultationPricing: {
+        chat: { type: Number, min: 0 },
+        voice: { type: Number, min: 0 },
+        video: { type: Number, min: 0 }
+    },
 
     isActive: { type: Boolean, default: true },
     isVerified: { type: Boolean, default: false },

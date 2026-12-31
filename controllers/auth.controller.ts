@@ -1,7 +1,9 @@
+import mongoose from "mongoose";
 import User from "../models/User.js";
 import Doctor from "../models/Doctor.js";
 import Chat from "../models/Chat.js";
 import { computeDoctorStatus } from "../utils/doctorStatus.js";
+import { resolveDoctorPricing } from "../utils/doctorPricing.js";
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -252,6 +254,83 @@ export const registerPatient = async (req, res, next) => {
   }
 };
 
+// @desc    Get approved hospitals for doctor registration dropdown
+// @route   GET /api/auth/hospitals
+// @access  Public
+export const getApprovedHospitals = async (req, res, next) => {
+  try {
+    const hospitals = await User.find({
+      role: "admin",
+      verificationStatus: "approved",
+      isActive: { $ne: false },
+    })
+      .select("_id hospitalName fullName hospitalMapLink hospitalContactNumber")
+      .sort({ hospitalName: 1, fullName: 1 });
+
+    const data = hospitals.map((h) => ({
+      _id: h._id,
+      name: (h.hospitalName || h.fullName || "").trim(),
+      address: h.hospitalMapLink || "",
+      phone: h.hospitalContactNumber || "",
+    })).filter((h) => h.name);
+
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Helper to validate practiceType & hospital/clinic details for doctor registration/reverification
+const resolvePracticeInput = async (body: any) => {
+  const practiceType = body.practiceType === "hospital" ? "hospital" : body.practiceType === "clinic" ? "clinic" : "";
+  if (!practiceType) {
+    return { error: "Please select a valid practice type (hospital or clinic)" };
+  }
+
+  if (practiceType === "hospital") {
+    const hospitalId = String(body.hospitalId || "").trim();
+    if (!hospitalId || !mongoose.Types.ObjectId.isValid(hospitalId)) {
+      return { error: "Please select an approved hospital from the list" };
+    }
+    const hospital = await User.findOne({
+      _id: hospitalId,
+      role: "admin",
+      verificationStatus: "approved",
+      isActive: { $ne: false },
+    }).select("_id hospitalName fullName hospitalMapLink");
+
+    if (!hospital) {
+      return { error: "Selected hospital is not registered or approved on MediAI" };
+    }
+
+    const resolvedName = (hospital.hospitalName || hospital.fullName || "").trim();
+    return {
+      practiceType: "hospital" as const,
+      hospitalId: hospital._id,
+      hospitalName: resolvedName,
+      clinicName: "",
+      clinicAddress: String(body.clinicAddress || hospital.hospitalMapLink || resolvedName).trim(),
+    };
+  }
+
+  const clinicName = String(body.clinicName || body.hospitalName || "").trim();
+  const clinicAddress = String(body.clinicAddress || "").trim();
+  if (!clinicName) {
+    return { error: "Clinic name is required for clinic doctors" };
+  }
+  if (!clinicAddress) {
+    return { error: "Complete clinic address is required for clinic doctors" };
+  }
+
+  return {
+    practiceType: "clinic" as const,
+    hospitalId: null,
+    hospitalName: clinicName,
+    clinicName,
+    clinicAddress,
+  };
+};
+
 // @desc    Register a new doctor
 // @route   POST /api/auth/doctor/register
 // @access  Public
@@ -264,8 +343,6 @@ export const registerDoctor = async (req, res, next) => {
       specialization,
       licenseNumber,
       yearsOfExperience,
-      hospitalName,
-      clinicAddress,
       phone,
       location,
     } = req.body;
@@ -278,6 +355,13 @@ export const registerDoctor = async (req, res, next) => {
       return res
         .status(400)
         .json({ success: false, message: "Email already registered" });
+    }
+
+    const practiceResult = await resolvePracticeInput(req.body);
+    if ("error" in practiceResult) {
+      return res
+        .status(400)
+        .json({ success: false, message: practiceResult.error });
     }
 
     // No OTP is generated here anymore, it's sent upon admin approval
@@ -327,8 +411,11 @@ export const registerDoctor = async (req, res, next) => {
       if (specialization) doctorExists.specialization = specialization;
       if (licenseNumber) doctorExists.licenseNumber = licenseNumber;
       if (yearsOfExperience) doctorExists.yearsOfExperience = yearsOfExperience;
-      if (hospitalName) doctorExists.hospitalName = hospitalName;
-      if (clinicAddress) doctorExists.clinicAddress = clinicAddress;
+      doctorExists.practiceType = practiceResult.practiceType;
+      doctorExists.hospitalId = practiceResult.hospitalId;
+      doctorExists.hospitalName = practiceResult.hospitalName;
+      doctorExists.clinicName = practiceResult.clinicName;
+      doctorExists.clinicAddress = practiceResult.clinicAddress;
       if (phone) doctorExists.phone = phone;
       if (location) doctorExists.location = location;
       if (degreeCertificate) doctorExists.degreeCertificate = degreeCertificate;
@@ -349,8 +436,11 @@ export const registerDoctor = async (req, res, next) => {
         specialization,
         licenseNumber,
         yearsOfExperience,
-        hospitalName,
-        clinicAddress,
+        practiceType: practiceResult.practiceType,
+        hospitalId: practiceResult.hospitalId,
+        hospitalName: practiceResult.hospitalName,
+        clinicName: practiceResult.clinicName,
+        clinicAddress: practiceResult.clinicAddress,
         phone,
         location,
         degreeCertificate,
@@ -661,19 +751,27 @@ export const reverifyDoctor = async (req, res, next) => {
       specialization,
       licenseNumber,
       yearsOfExperience,
-      hospitalName,
-      clinicAddress,
       phone,
       location,
     } = req.body;
+
+    const practiceResult = await resolvePracticeInput(req.body);
+    if ("error" in practiceResult) {
+      return res
+        .status(400)
+        .json({ success: false, message: practiceResult.error });
+    }
 
     // Update basic info
     if (fullName) doctor.fullName = fullName;
     if (specialization) doctor.specialization = specialization;
     if (licenseNumber) doctor.licenseNumber = licenseNumber;
     if (yearsOfExperience) doctor.yearsOfExperience = yearsOfExperience;
-    if (hospitalName) doctor.hospitalName = hospitalName;
-    if (clinicAddress) doctor.clinicAddress = clinicAddress;
+    doctor.practiceType = practiceResult.practiceType;
+    doctor.hospitalId = practiceResult.hospitalId;
+    doctor.hospitalName = practiceResult.hospitalName;
+    doctor.clinicName = practiceResult.clinicName;
+    doctor.clinicAddress = practiceResult.clinicAddress;
     if (phone) doctor.phone = phone;
     if (location) doctor.location = location;
 
@@ -1142,6 +1240,10 @@ export const getMe = async (req, res, next) => {
           userData.onlineStatus = computed;
           userData.breakExpiresAt = doctor.breakExpiresAt;
           userData.dailyBreak = doctor.dailyBreak;
+          userData.practiceType = doctor.practiceType || "clinic";
+          userData.hospitalId = doctor.hospitalId || null;
+          userData.clinicName = doctor.clinicName || "";
+          userData.pricingInfo = await resolveDoctorPricing(doctor);
         }
       }
 
@@ -1217,16 +1319,30 @@ export const updateProfile = async (req, res, next) => {
     }
 
     // Doctor specific fields
-    if (bio !== undefined) user.bio = bio;
-    if (specialization !== undefined) user.specialization = specialization;
-    if (licenseNumber !== undefined) user.licenseNumber = licenseNumber;
-    if (yearsOfExperience !== undefined)
-      user.yearsOfExperience = yearsOfExperience;
-    if (hospitalName !== undefined) user.hospitalName = hospitalName;
-    if (clinicAddress !== undefined) user.clinicAddress = clinicAddress;
-    if (weeklyAvailability !== undefined)
-      user.weeklyAvailability = weeklyAvailability;
-    if (dailyBreak !== undefined) user.dailyBreak = dailyBreak;
+    if (req.user.role === "doctor") {
+      if (req.body.consultationPricing !== undefined && user.practiceType === "hospital") {
+        return res.status(403).json({
+          success: false,
+          message: "Hospital doctors cannot modify consultation pricing. Pricing is managed by your associated hospital.",
+        });
+      }
+      if (bio !== undefined) user.bio = bio;
+      if (specialization !== undefined) user.specialization = specialization;
+      if (licenseNumber !== undefined) user.licenseNumber = licenseNumber;
+      if (yearsOfExperience !== undefined)
+        user.yearsOfExperience = yearsOfExperience;
+      if (user.practiceType !== "hospital") {
+        if (hospitalName !== undefined) user.hospitalName = hospitalName;
+        if (req.body.clinicName !== undefined) {
+          user.clinicName = req.body.clinicName;
+          user.hospitalName = req.body.clinicName;
+        }
+        if (clinicAddress !== undefined) user.clinicAddress = clinicAddress;
+      }
+      if (weeklyAvailability !== undefined)
+        user.weeklyAvailability = weeklyAvailability;
+      if (dailyBreak !== undefined) user.dailyBreak = dailyBreak;
+    }
 
     if (onlineStatus !== undefined) {
       user.onlineStatus = onlineStatus;

@@ -9,6 +9,7 @@ import { formatDoctorName } from '../utils/doctorName.js';
 import { verboseLog } from '../utils/logger.js';
 import { attachChatPaidFlag, isChatPaid } from '../utils/chatPayment.js';
 import CONSULTATION_PRICING from '../config/consultationPricing.js';
+import { resolveDoctorPricing } from '../utils/doctorPricing.js';
 
 // @desc    Create consultation chat
 // @route   POST /api/chats
@@ -405,13 +406,16 @@ export const requestConsultation = async (req, res, next) => {
             status: { $in: ['pending', 'scheduled', 'confirmed'] }
         });
 
+        const resolvedPricing = await resolveDoctorPricing(doctorDoc);
+        const modeAmount = resolvedPricing.effectivePricing[selectedMode] ?? CONSULTATION_PRICING[selectedMode];
+
         // Create a fresh pending consultation request; payment happens after approval or at scheduled time.
         const chatData: Record<string, any> = {
             patient: req.user._id,
             doctor: doctorId,
             status: 'requested',
             features: [selectedMode],
-            amount: CONSULTATION_PRICING[selectedMode],
+            amount: modeAmount,
             paymentStatus: 'pending',
             callScheduleType: effectiveScheduleType,
             messages: []

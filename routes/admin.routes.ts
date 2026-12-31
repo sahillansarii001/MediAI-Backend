@@ -3,7 +3,8 @@ import {
     getAllUsers, addUser, editUser, deleteUser, toggleUserStatus,
     getAllDoctors, addDoctor, getPendingDoctors, verifyDoctor, editDoctor, deleteDoctor,
     getAllAppointments, getAllReports, getAllEmergencies, getUserEmergencies, updateEmergencyStatus, archiveEmergency, getDashboardStats,
-    getAllTransactions, addTransaction, updateTransactionStatus, deleteTransaction, getAllAuditLogs
+    getAllTransactions, addTransaction, updateTransactionStatus, deleteTransaction, getAllAuditLogs,
+    getHospitalPricing, updateHospitalPricing
 } from '../controllers/admin.controller.js';
 import { 
     getAllTickets, updateTicketStatus, deleteTicketAdmin 
@@ -63,5 +64,7 @@ router.patch('/support-tickets/:id', validateBody(supportTicketUpdateSchema), up
 router.delete('/support-tickets/:id', deleteTicketAdmin);
 
 router.get('/stats', getDashboardStats);
+router.get('/hospital/pricing', getHospitalPricing);
+router.put('/hospital/pricing', updateHospitalPricing);
 
 export default router;

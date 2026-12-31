@@ -3,11 +3,13 @@ import MedicineOrder from '../models/MedicineOrder.js';
 import Transaction from '../models/Transaction.js';
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
+import Doctor from '../models/Doctor.js';
 import Chat from '../models/Chat.js';
 import crypto from 'crypto';
 import Razorpay from 'razorpay';
 
 import CONSULTATION_PRICING from '../config/consultationPricing.js';
+import { resolveDoctorPricing } from '../utils/doctorPricing.js';
 import { formatDoctorName } from '../utils/doctorName.js';
 
 const getRazorpay = () => {
@@ -356,6 +358,15 @@ export const payForConsultation = async (req, res, next) => {
         let finalFeatures: string[] = [];
         let typeString = type || 'chat';
 
+        let activePricing = CONSULTATION_PRICING;
+        if (doctorId) {
+            const doc = await Doctor.findById(doctorId);
+            if (doc) {
+                const resolved = await resolveDoctorPricing(doc);
+                activePricing = resolved.effectivePricing;
+            }
+        }
+
         if (features && Array.isArray(features)) {
             finalFeatures = [...new Set(features.filter((f) => ['chat', 'voice', 'video'].includes(f)))];
             if (finalFeatures.length === 0) {
@@ -363,7 +374,7 @@ export const payForConsultation = async (req, res, next) => {
             }
             amount =
                 finalFeatures.length === 1
-                    ? CONSULTATION_PRICING[finalFeatures[0]]
+                    ? activePricing[finalFeatures[0]]
                     : finalFeatures.length * 100;
             typeString = finalFeatures.join(' + ');
         } else {
@@ -371,7 +382,7 @@ export const payForConsultation = async (req, res, next) => {
             if (!validTypes.includes(type)) {
                 return res.status(400).json({ success: false, message: 'Invalid consultation type' });
             }
-            amount = CONSULTATION_PRICING[type];
+            amount = activePricing[type];
             finalFeatures = type === 'video' ? ['chat', 'voice', 'video'] : type === 'voice' ? ['chat', 'voice'] : ['chat'];
         }
         let chat = null;
@@ -386,6 +397,16 @@ export const payForConsultation = async (req, res, next) => {
             }
             if (chat.paymentStatus === 'paid') {
                 return res.status(200).json({ success: true, data: { amount: chat.amount || amount, type, chatId }, message: 'Payment already completed' });
+            }
+            if (!doctorId && chat.doctor) {
+                const chatDoc = await Doctor.findById(chat.doctor);
+                if (chatDoc) {
+                    const resolved = await resolveDoctorPricing(chatDoc);
+                    const modeKey = features?.length === 1 ? features[0] : type;
+                    if (modeKey && resolved.effectivePricing[modeKey] != null) {
+                        amount = resolved.effectivePricing[modeKey];
+                    }
+                }
             }
         }
 

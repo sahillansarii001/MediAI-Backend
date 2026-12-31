@@ -708,3 +708,80 @@ export const archiveEmergency = async (req, res) => {
         res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
+
+// --- Hospital Consultation Pricing ---
+export const getHospitalPricing = async (req, res) => {
+    try {
+        const hospital = await User.findById(req.user._id).select('hospitalName fullName consultationPricing');
+        if (!hospital) {
+            return res.status(404).json({ success: false, message: 'Hospital account not found' });
+        }
+        res.status(200).json({
+            success: true,
+            data: {
+                hospitalName: hospital.hospitalName || hospital.fullName,
+                consultationPricing: hospital.consultationPricing || null,
+            },
+        });
+    } catch (error) {
+        console.error('getHospitalPricing error:', error.message);
+        res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+};
+
+export const updateHospitalPricing = async (req, res) => {
+    try {
+        const chat = Number(req.body.chat);
+        const voice = Number(req.body.voice);
+        const video = Number(req.body.video);
+
+        if (
+            !Number.isFinite(chat) || chat < 0 ||
+            !Number.isFinite(voice) || voice < 0 ||
+            !Number.isFinite(video) || video < 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Chat, voice, and video prices must be valid non-negative numbers.',
+            });
+        }
+
+        const hospital = await User.findByIdAndUpdate(
+            req.user._id,
+            {
+                $set: {
+                    consultationPricing: {
+                        chat: Math.round(chat),
+                        voice: Math.round(voice),
+                        video: Math.round(video),
+                    },
+                },
+            },
+            { new: true }
+        ).select('hospitalName fullName consultationPricing');
+
+        if (!hospital) {
+            return res.status(404).json({ success: false, message: 'Hospital account not found' });
+        }
+
+        await createAuditLog({
+            action: 'HOSPITAL_PRICING_UPDATED',
+            req,
+            target: 'User',
+            targetId: hospital._id,
+            details: { consultationPricing: hospital.consultationPricing },
+        });
+
+        res.status(200).json({
+            success: true,
+            message: 'Hospital consultation pricing updated successfully',
+            data: {
+                hospitalName: hospital.hospitalName || hospital.fullName,
+                consultationPricing: hospital.consultationPricing,
+            },
+        });
+    } catch (error) {
+        console.error('updateHospitalPricing error:', error.message);
+        res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+};

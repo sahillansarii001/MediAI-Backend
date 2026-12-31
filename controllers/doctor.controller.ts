@@ -3,6 +3,7 @@ import Doctor from '../models/Doctor.js';
 import Chat from '../models/Chat.js';
 import Transaction from '../models/Transaction.js';
 import { computeDoctorStatus } from '../utils/doctorStatus.js';
+import { resolveDoctorPricing } from '../utils/doctorPricing.js';
 
 const normalizeSpecialization = (spec) => {
     if (!spec) return '';
@@ -52,6 +53,7 @@ export const getApprovedDoctors = async (req, res, next) => {
             const computed = await computeDoctorStatus(doc);
             const docObj = doc.toObject();
             docObj.onlineStatus = computed;
+            docObj.pricingInfo = await resolveDoctorPricing(doc);
             return docObj;
         }));
 
@@ -78,6 +80,7 @@ export const getDoctor = async (req, res, next) => {
         const computed = await computeDoctorStatus(doctor);
         const docObj = doctor.toObject();
         docObj.onlineStatus = computed;
+        docObj.pricingInfo = await resolveDoctorPricing(doctor);
 
         res.status(200).json({ success: true, data: docObj });
     } catch (error) {
@@ -159,6 +162,74 @@ export const getDoctorDashboardStats = async (req, res) => {
         });
     } catch (error) {
         console.error('getDoctorDashboardStats error:', error.message);
+        res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+};
+
+// @desc    Get consultation pricing for the logged-in doctor
+// @route   GET /api/doctors/pricing
+// @access  Private (Doctor)
+export const getMyPricing = async (req, res) => {
+    try {
+        const doctor = await Doctor.findById(req.user._id);
+        if (!doctor) {
+            return res.status(404).json({ success: false, message: 'Doctor not found' });
+        }
+        const pricingInfo = await resolveDoctorPricing(doctor);
+        res.status(200).json({ success: true, data: pricingInfo });
+    } catch (error) {
+        console.error('getMyPricing error:', error.message);
+        res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+};
+
+// @desc    Update consultation pricing for the logged-in clinic doctor
+// @route   PUT /api/doctors/pricing
+// @access  Private (Doctor - Clinic only)
+export const updateMyPricing = async (req, res) => {
+    try {
+        const doctor = await Doctor.findById(req.user._id);
+        if (!doctor) {
+            return res.status(404).json({ success: false, message: 'Doctor not found' });
+        }
+
+        if (doctor.practiceType === 'hospital') {
+            return res.status(403).json({
+                success: false,
+                message: 'Hospital doctors cannot modify consultation pricing. Pricing is managed by your associated hospital.',
+            });
+        }
+
+        const chat = Number(req.body.chat);
+        const voice = Number(req.body.voice);
+        const video = Number(req.body.video);
+
+        if (
+            !Number.isFinite(chat) || chat < 0 ||
+            !Number.isFinite(voice) || voice < 0 ||
+            !Number.isFinite(video) || video < 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Chat, voice, and video prices must be valid non-negative numbers.',
+            });
+        }
+
+        doctor.consultationPricing = {
+            chat: Math.round(chat),
+            voice: Math.round(voice),
+            video: Math.round(video),
+        };
+        await doctor.save();
+
+        const pricingInfo = await resolveDoctorPricing(doctor);
+        res.status(200).json({
+            success: true,
+            message: 'Consultation pricing updated successfully',
+            data: pricingInfo,
+        });
+    } catch (error) {
+        console.error('updateMyPricing error:', error.message);
         res.status(500).json({ success: false, message: 'Internal server error' });
     }
 };
