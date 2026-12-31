@@ -83,6 +83,8 @@ const doctorSchema = new mongoose.Schema({
     },
     
     // Security
+    averageRating: { type: Number, default: 4.9, min: 0, max: 5 },
+    totalRatings: { type: Number, default: 0, min: 0 },
     isVerified: { type: Boolean, default: false },
     otp: { type: String },
     otpExpire: { type: Date },

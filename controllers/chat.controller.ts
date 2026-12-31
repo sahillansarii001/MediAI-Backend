@@ -170,7 +170,7 @@ export const getChat = async (req, res, next) => {
     try {
         const chat = await Chat.findById(req.params.id)
             .populate('patient', 'fullName')
-            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak yearsOfExperience hospitalName clinicName practiceType');
+            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak yearsOfExperience hospitalName clinicName practiceType averageRating totalRatings');
 
         if (!chat) return res.status(404).json({ success: false, message: 'Chat not found' });
 
@@ -637,7 +637,7 @@ export const getDoctorChats = async (req, res, next) => {
 export const getPatientChats = async (req, res, next) => {
     try {
         const chats = await Chat.find({ patient: req.user._id })
-            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak yearsOfExperience hospitalName clinicName practiceType')
+            .populate('doctor', 'fullName specialization onlineStatus breakExpiresAt dailyBreak yearsOfExperience hospitalName clinicName practiceType averageRating totalRatings')
             .sort({ updatedAt: -1 });
 
         const chatsWithDoctorStatus = await Promise.all(chats.map(async (c) => {
@@ -963,6 +963,95 @@ export const patientRespondToConsultation = async (req, res, next) => {
         res.status(200).json({ success: true, data: chatObj });
     } catch (error) {
         console.error(`[Chat Respond Error]`, error);
+        next(error);
+    }
+};
+
+// @desc    Rate a doctor after finishing a consultation (chat, voice, or video)
+// @route   POST /api/chats/:id/rate
+// @access  Private (Patient)
+export const rateConsultation = async (req, res, next) => {
+    try {
+        const ratingVal = Number(req.body.rating);
+        const review = typeof req.body.review === 'string' ? req.body.review.trim().slice(0, 500) : '';
+
+        if (!Number.isFinite(ratingVal) || ratingVal < 1 || ratingVal > 5) {
+            return res.status(400).json({
+                success: false,
+                message: 'Rating must be between 1 and 5.',
+            });
+        }
+
+        const chat = await Chat.findById(req.params.id);
+        if (!chat) {
+            return res.status(404).json({ success: false, message: 'Consultation not found' });
+        }
+
+        if (String(chat.patient) !== String(req.user._id)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Only the patient in this consultation can submit a rating.',
+            });
+        }
+
+        if (chat.status !== 'ended') {
+            return res.status(400).json({
+                success: false,
+                message: 'Consultation must be finished before rating the doctor.',
+            });
+        }
+
+        if (chat.patientRating?.rating) {
+            return res.status(400).json({
+                success: false,
+                message: 'You have already rated this consultation.',
+            });
+        }
+
+        chat.patientRating = {
+            rating: Math.round(ratingVal),
+            review,
+            ratedAt: new Date(),
+        };
+        await chat.save();
+
+        // Recompute doctor's real average rating across all rated consultations
+        const agg = await Chat.aggregate([
+            {
+                $match: {
+                    doctor: chat.doctor,
+                    'patientRating.rating': { $gte: 1, $lte: 5 },
+                },
+            },
+            {
+                $group: {
+                    _id: '$doctor',
+                    avgRating: { $avg: '$patientRating.rating' },
+                    totalRatings: { $sum: 1 },
+                },
+            },
+        ]);
+
+        const avgRating = agg[0]?.avgRating ? Number(agg[0].avgRating.toFixed(1)) : Math.round(ratingVal);
+        const totalRatings = agg[0]?.totalRatings || 1;
+
+        await Doctor.findByIdAndUpdate(chat.doctor, {
+            averageRating: avgRating,
+            totalRatings,
+        });
+
+        res.status(200).json({
+            success: true,
+            message: 'Thank you for rating your consultation!',
+            data: {
+                chatId: chat._id,
+                patientRating: chat.patientRating,
+                doctorAverageRating: avgRating,
+                doctorTotalRatings: totalRatings,
+            },
+        });
+    } catch (error) {
+        console.error('[Rate Consultation Error]', error);
         next(error);
     }
 };

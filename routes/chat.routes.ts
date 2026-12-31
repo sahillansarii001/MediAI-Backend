@@ -15,7 +15,8 @@ import {
     deleteChat,
     doctorRequestConsultation,
     patientRespondToConsultation,
-    sendFollowUp
+    sendFollowUp,
+    rateConsultation
 } from '../controllers/chat.controller.js';
 import { protect } from '../middleware/auth.middleware.js';
 import { authorize } from '../middleware/role.middleware.js';
@@ -34,6 +35,7 @@ router.get('/:id', getChat);
 router.post('/:id/messages', sendMessage);
 router.put('/:id/respond', authorize('doctor'), respondToConsultation);
 router.put('/:id/end', endConsultation);
+router.post('/:id/rate', rateConsultation);
 router.put('/:id/cancel', cancelConsultation);
 router.post('/doctor-request', authorize('doctor'), doctorRequestConsultation);
 router.put('/:id/patient-respond', patientRespondToConsultation);

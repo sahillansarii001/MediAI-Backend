@@ -93,6 +93,11 @@ const chatSchema = new mongoose.Schema({
         nextSteps: { type: String },
         followUp: { type: String },
         doctorNote: { type: String }
+    },
+    patientRating: {
+        rating: { type: Number, min: 1, max: 5 },
+        review: { type: String, maxlength: 500 },
+        ratedAt: { type: Date }
     }
 }, { timestamps: true });
 
