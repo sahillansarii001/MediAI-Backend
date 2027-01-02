@@ -1,4 +1,4 @@
-import jwt from 'jsonwebtoken';
+import { verifyJwt } from '../utils/generateToken.js';
 import User from '../models/User.js';
 import Doctor from '../models/Doctor.js';
 import { maskEmail } from '../utils/logSanitizer.js';
@@ -14,7 +14,10 @@ export const protect = async (req, res, next) => {
         try {
             token = req.headers.authorization.split(' ')[1];
 
-            const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as any;
+            const decoded = verifyJwt(token) as any;
+            if (decoded.isRefreshToken) {
+                return res.status(401).json({ success: false, message: 'Not authorized, wrong token type' });
+            }
 
             if (decoded.role === 'doctor') {
                 req.user = await Doctor.findById(decoded.id).select('-password');
@@ -54,8 +57,11 @@ export const protect = async (req, res, next) => {
             
             next();
         } catch (error) {
-            console.error(error);
-            res.status(401).json({ success: false, message: 'Not authorized, token failed' });
+            verboseLog('[Auth] Token validation failed:', error?.name || 'Error');
+            const message = error?.name === 'TokenExpiredError'
+                ? 'Not authorized, token expired'
+                : 'Not authorized, token failed';
+            res.status(401).json({ success: false, message });
         }
     }
 
@@ -71,7 +77,10 @@ export const optionalProtect = async (req, res, next) => {
     ) {
         try {
             const token = req.headers.authorization.split(' ')[1];
-            const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as any;
+            const decoded = verifyJwt(token) as any;
+            if (decoded.isRefreshToken) {
+                return next();
+            }
 
             if (decoded.role === 'doctor') {
                 req.user = await Doctor.findById(decoded.id).select('-password');

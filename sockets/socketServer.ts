@@ -1,6 +1,6 @@
 import { Server } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
+import { verifyJwt } from '../utils/generateToken.js';
 import Chat from '../models/Chat.js';
 import User from '../models/User.js';
 import Doctor from '../models/Doctor.js';
@@ -31,7 +31,7 @@ export function initSocketServer(httpServer) {
         try {
             const token = extractToken(socket);
             if (!token) return next(new Error('Not authorized, no token'));
-            const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as any;
+            const decoded = verifyJwt(token) as any;
             if (decoded.isRefreshToken) return next(new Error('Not authorized, wrong token type'));
 
             const Model = decoded.role === 'doctor' ? Doctor : User;

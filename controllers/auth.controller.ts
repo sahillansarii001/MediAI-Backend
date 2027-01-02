@@ -8,6 +8,7 @@ import {
   generateAccessToken,
   generateRefreshToken,
   hashToken,
+  verifyJwt,
 } from "../utils/generateToken.js";
 import {
   REFRESH_COOKIE,
@@ -1551,8 +1552,7 @@ export const refreshAccessToken = async (req, res, next) => {
 
     let decoded;
     try {
-      const jwt = await import("jsonwebtoken");
-      decoded = jwt.default.verify(refreshToken, process.env.JWT_SECRET);
+      decoded = verifyJwt(refreshToken);
     } catch (err) {
       clearRefreshCookie(res);
       return res
@@ -1630,8 +1630,7 @@ export const logout = async (req, res, next) => {
     const refreshToken = req.cookies?.[REFRESH_COOKIE];
     if (refreshToken) {
       try {
-        const jwt = await import("jsonwebtoken");
-        const decoded: any = jwt.default.verify(refreshToken, process.env.JWT_SECRET);
+        const decoded: any = verifyJwt(refreshToken);
         const isDoctor = decoded.role === "doctor";
         const user = isDoctor
           ? await Doctor.findById(decoded.id).select("+refreshTokenHash")

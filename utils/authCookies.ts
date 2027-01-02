@@ -1,3 +1,5 @@
+import { REFRESH_TOKEN_MAX_AGE_MS } from './generateToken.js';
+
 export const REFRESH_COOKIE = 'mediai_refresh';
 
 const baseOptions = (res?) => {
@@ -19,7 +21,7 @@ const baseOptions = (res?) => {
 export const setRefreshCookie = (res, token) => {
     res.cookie(REFRESH_COOKIE, token, {
         ...baseOptions(res),
-        maxAge: 30 * 24 * 60 * 60 * 1000,
+        maxAge: REFRESH_TOKEN_MAX_AGE_MS,
     });
 };
 

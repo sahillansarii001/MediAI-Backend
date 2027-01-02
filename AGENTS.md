@@ -179,7 +179,7 @@ Test harness note: `tests/api.test.ts` starts the server with `node --import tsx
 - `utils/doctorName.ts`: Normalizes doctor names with a single `Dr.` prefix (`formatDoctorName`).
 - `utils/doctorStatus.ts`: Computes `available`, `busy`, or `break` from active chats and break schedules.
 - `utils/encryption.ts`: AES-256-CBC encrypt/decrypt helpers for sensitive strings.
-- `utils/generateToken.ts`: Signs 15m access JWTs and 30d refresh JWTs.
+- `utils/generateToken.ts`: Hardcoded HS256 JWT lifetimes (15m access, 30d refresh), secret lookup/weak-secret warning (`getJwtSecret`), and pinned `verifyJwt`.
 - `utils/logger.ts`: Gated verbose logging helper (`isVerboseLogging`, `verboseLog`) driven by `LOG_VERBOSE=true`.
 - `utils/logSanitizer.ts`: Masks email addresses (`maskEmail`), scrubs IDs/query strings from logged URL paths (`redactPath`), and redacts sensitive fields (`redactSensitive`) from backend logs.
 - `utils/otp.ts`: Generates 6-digit OTP strings and 10-minute expiry timestamps.

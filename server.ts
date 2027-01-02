@@ -17,6 +17,7 @@ import { initSocketServer } from './sockets/socketServer.js';
 import { startVideoCallReminderJob } from './jobs/videoCallReminderJob.js';
 import { initFaceRecognition } from './services/faceRecognition.service.js';
 import { redactPath, redactSensitive } from './utils/logSanitizer.js';
+import { getJwtSecret } from './utils/generateToken.js';
 
 import authRoutes from './routes/auth.routes.js';
 import doctorRoutes from './routes/doctor.routes.js';
@@ -43,6 +44,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.basename(__dirname) === 'dist' ? path.join(__dirname, '..') : __dirname;
 
+getJwtSecret();
 connectDatabase();
 
 const app = express();
