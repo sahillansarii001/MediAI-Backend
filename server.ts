@@ -117,7 +117,8 @@ app.get('/', (_req, res) => {
 
 app.use(errorHandler);
 
-const PORT = process.env.PORT || 5000;
+const configuredPort = Number(process.env.PORT);
+const PORT = Number.isInteger(configuredPort) && configuredPort > 0 ? configuredPort : 5000;
 httpServer.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
     // Preload face-recognition models in the background so the first emergency scan is fast

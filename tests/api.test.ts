@@ -161,7 +161,8 @@ before(async () => {
 
     const docBase = {
         password: PASSWORD, verificationStatus: 'approved', isVerified: true, accountStatus: 'active',
-        yearsOfExperience: 10, hospitalName: 'Test Hospital', clinicAddress: 'Delhi', phone: '9000000001'
+        yearsOfExperience: 10, hospitalName: 'Test Hospital', clinicAddress: 'Delhi', phone: '9000000001',
+        practiceType: 'hospital', hospitalId: s.admin._id
     };
     s.doctor1 = await Doctor.create({
         ...docBase, fullName: 'Dr Cardio', email: 'doc@test.local', specialization: 'Cardiology',
@@ -482,7 +483,7 @@ describe('2. Authentication and account lifecycle', () => {
             body: {
                 fullName: 'Dr New', email: 'newdoc@test.local', password: 'Doc@12345',
                 specialization: 'Orthopedics', licenseNumber: 'LIC-900', yearsOfExperience: 6,
-                hospitalName: 'Test Hospital', clinicAddress: 'Pune', phone: '9000000009'
+                practiceType: 'clinic', clinicName: 'Dr New Clinic', clinicAddress: 'Pune', phone: '9000000009'
             }
         });
         assert.equal(r.status, 200);
@@ -494,7 +495,7 @@ describe('2. Authentication and account lifecycle', () => {
 
         // Duplicate against an existing patient email
         r = await api('POST', '/auth/doctor/register', {
-            body: { fullName: 'Dup', email: 'patient@test.local', password: 'X@12345', specialization: 'X', licenseNumber: 'L', yearsOfExperience: 1, hospitalName: 'H', clinicAddress: 'C' }
+            body: { fullName: 'Dup', email: 'patient@test.local', password: 'X@12345', specialization: 'X', licenseNumber: 'L', yearsOfExperience: 1, practiceType: 'clinic', clinicName: 'H', clinicAddress: 'C' }
         });
         assert.equal(r.status, 400);
 
